@@ -272,6 +272,9 @@ class Hub:
                     sess.name = auto[:120]
                 if sess.used_at is None:
                     sess.used_at = _now()
+                # Once a computer has actually connected, stop the code from expiring so the
+                # same computer stays reachable and can reconnect without a fresh code.
+                sess.expires_at = None
             db.commit()
             creator: User = sess.creator
             session_id, mode, device_id = sess.id, sess.mode, (device.id if device else None)
