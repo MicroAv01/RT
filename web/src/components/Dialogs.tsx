@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { type SupportSession, joinUrl, post, serverOrigin } from '../lib/api'
-import { IconCheck, IconCopy, IconLink, IconShield } from './Icons'
+import { IconArrowRight, IconCheck, IconCopy, IconLink, IconShield } from './Icons'
 import { PasswordInput } from './PasswordInput'
 import { CopyField, Modal, OsIcon, useToast } from './ui'
 
@@ -80,23 +80,41 @@ export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => vo
   const [token, setToken] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [os, setOs] = useState<'windows' | 'mac' | 'linux'>('windows')
+  const [busy, setBusy] = useState(false)
 
   async function create(e?: React.FormEvent, nameOverride?: string) {
     e?.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(null)
     try {
       const r = await post<{ token: string }>('/enrollment-tokens', { label: nameOverride ?? label })
       setToken(r.token)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create an install token')
+    } finally {
+      setBusy(false)
     }
   }
 
-  // When opened for a computer we already know (from inside a session), skip the name prompt
-  // and generate the install command straight away.
-  useEffect(() => {
-    if (initialLabel) void create(undefined, initialLabel)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // When opened for a computer we already know (from inside a session), we keep its existing
+  // name — no retyping. We show a confirm step first and wait for the technician to click Next,
+  // rather than auto-advancing (which flashed the name form on the way to the command).
+  if (initialLabel && !token) {
+    return (
+      <Modal title={`Install on ${label || 'this computer'}`} description="Set this computer to stay always connected." onClose={onClose} width="max-w-xl">
+        <div className="space-y-5">
+          {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void create(undefined, label)}>
+              {busy ? <><span className="size-4 shrink-0 animate-spin rounded-full border-2 border-white/40 border-t-white" />Generating…</> : <>Next<IconArrowRight /></>}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    )
+  }
 
   if (token) {
     const server = serverOrigin()
