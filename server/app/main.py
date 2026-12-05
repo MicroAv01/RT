@@ -399,15 +399,37 @@ def agent_enroll(body: AgentEnrollIn, request: Request, db: Session = Depends(ge
         raise HTTPException(403, "This install token is not valid or has already been used")
     device_token = new_token()
     hostname = str(body.info.get("hostname", ""))[:255]
-    device = Device(name=et.label or hostname or "Computer", hostname=hostname,
-                    os=str(body.info.get("os", ""))[:120], agent_version=body.version[:40],
-                    token_hash=hash_token(device_token), info=body.info, last_ip=ip, created_by=et.created_by)
-    db.add(device)
-    db.flush()
-    db.add(SupportSession(name=device.name, mode="unattended", device_id=device.id, created_by=et.created_by))
+    # Reinstalling on a machine that is already an always-connected device should reconnect
+    # THAT device, not create a duplicate. If exactly one live unattended device has this
+    # hostname, reuse it: re-issue its key and keep its name and its existing row. (Exactly
+    # one, so two machines that happen to share a hostname are never merged.)
+    device = None
+    reused = False
+    if hostname:
+        matches = (db.query(Device)
+                   .join(SupportSession, SupportSession.device_id == Device.id)
+                   .filter(Device.hostname == hostname,
+                           SupportSession.mode == "unattended",
+                           SupportSession.ended_at.is_(None))
+                   .all())
+        if len(matches) == 1:
+            device = matches[0]
+            device.token_hash = hash_token(device_token)
+            device.os = str(body.info.get("os", ""))[:120]
+            device.agent_version = body.version[:40]
+            device.info = body.info
+            device.last_ip = ip
+            reused = True
+    if device is None:
+        device = Device(name=et.label or hostname or "Computer", hostname=hostname,
+                        os=str(body.info.get("os", ""))[:120], agent_version=body.version[:40],
+                        token_hash=hash_token(device_token), info=body.info, last_ip=ip, created_by=et.created_by)
+        db.add(device)
+        db.flush()
+        db.add(SupportSession(name=device.name, mode="unattended", device_id=device.id, created_by=et.created_by))
     et.used_at = datetime.now(timezone.utc)
     db.commit()
-    audit(db, "device_enrolled", user_id=et.created_by, detail=hostname, ip=ip)
+    audit(db, "device_reenrolled" if reused else "device_enrolled", user_id=et.created_by, detail=hostname, ip=ip)
     return {"device_token": device_token, "device_id": device.id}
 
 

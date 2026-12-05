@@ -892,14 +892,16 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
       </div>
 
       {s.mode === 'attended' && s.code && !s.ended_at && <InviteCard s={s} />}
-      {s.mode === 'attended' && !s.ended_at && (
+      {!s.ended_at && (
         <button type="button" onClick={() => setDialog({ kind: 'computer', label: computerName(s) || s.name })}
           className="mt-3 flex w-full items-center gap-2.5 rounded-xl border border-dashed border-line px-4 py-3 text-left transition-colors hover:border-accent/40 hover:bg-surface-2">
           <IconServer className="size-4 shrink-0 text-muted" />
           <span className="min-w-0 flex-1 text-[12.5px] leading-snug text-fg-2">
-            <span className="font-medium text-fg">Keep this computer always connected</span> — get the one-line install command to paste in its terminal, no second remote needed.
+            {s.mode === 'attended'
+              ? <><span className="font-medium text-fg">Keep this computer always connected</span> — get the one-line install command to paste in its terminal, no second remote needed.</>
+              : <><span className="font-medium text-fg">Reinstall or reconnect this computer</span> — get its install command again, with its name kept. Use it to update the connector or bring it back if it dropped — it reconnects as the same computer, not a duplicate.</>}
           </span>
-          <span className="shrink-0 text-[12px] font-medium text-accent">Install →</span>
+          <span className="shrink-0 text-[12px] font-medium text-accent">{s.mode === 'attended' ? 'Install →' : 'Reinstall →'}</span>
         </button>
       )}
 
