@@ -893,7 +893,7 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
 
       {s.mode === 'attended' && s.code && !s.ended_at && <InviteCard s={s} />}
       {s.mode === 'attended' && !s.ended_at && (
-        <button type="button" onClick={() => setDialog('computer')}
+        <button type="button" onClick={() => setDialog({ kind: 'computer', label: computerName(s) || s.name })}
           className="mt-3 flex w-full items-center gap-2.5 rounded-xl border border-dashed border-line px-4 py-3 text-left transition-colors hover:border-accent/40 hover:bg-surface-2">
           <IconServer className="size-4 shrink-0 text-muted" />
           <span className="min-w-0 flex-1 text-[12.5px] leading-snug text-fg-2">

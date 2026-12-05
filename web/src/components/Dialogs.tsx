@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { type SupportSession, joinUrl, post, serverOrigin } from '../lib/api'
 import { IconCheck, IconCopy, IconLink, IconShield } from './Icons'
 import { PasswordInput } from './PasswordInput'
@@ -75,21 +75,28 @@ export function NewSessionDialog({ onClose, onCreated }: { onClose: () => void; 
   )
 }
 
-export function AddComputerDialog({ onClose }: { onClose: () => void }) {
-  const [label, setLabel] = useState('')
+export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => void; initialLabel?: string }) {
+  const [label, setLabel] = useState(initialLabel ?? '')
   const [token, setToken] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [os, setOs] = useState<'windows' | 'mac' | 'linux'>('windows')
 
-  async function create(e: React.FormEvent) {
-    e.preventDefault()
+  async function create(e?: React.FormEvent, nameOverride?: string) {
+    e?.preventDefault()
     try {
-      const r = await post<{ token: string }>('/enrollment-tokens', { label })
+      const r = await post<{ token: string }>('/enrollment-tokens', { label: nameOverride ?? label })
       setToken(r.token)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create an install token')
     }
   }
+
+  // When opened for a computer we already know (from inside a session), skip the name prompt
+  // and generate the install command straight away.
+  useEffect(() => {
+    if (initialLabel) void create(undefined, initialLabel)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   if (token) {
     const server = serverOrigin()

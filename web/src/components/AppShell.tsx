@@ -14,7 +14,7 @@ import {
 import { ACTION_LABELS } from './SessionBits'
 import { Avatar, MenuItem, OsIcon } from './ui'
 
-export type Dialog = 'session' | 'computer' | null
+export type Dialog = 'session' | 'computer' | { kind: 'computer'; label: string } | null
 
 export function Logo({ size = 30 }: { size?: number }) {
   return (
@@ -151,6 +151,7 @@ export default function AppShell({ children, dialog, setDialog }: { children: Re
       {palette && <CommandPalette onClose={() => setPalette(false)} setDialog={setDialog} setTheme={setTheme} />}
       {dialog === 'session' && <NewSessionDialog onClose={() => setDialog(null)} onCreated={(s) => { reload(); nav(`/?s=${s.id}`) }} />}
       {dialog === 'computer' && <AddComputerDialog onClose={() => setDialog(null)} />}
+      {dialog && typeof dialog === 'object' && dialog.kind === 'computer' && <AddComputerDialog onClose={() => setDialog(null)} initialLabel={dialog.label} />}
     </div>
   )
 }
