@@ -12,7 +12,7 @@ import { useTheme } from '../lib/theme'
 import { ACTION_LABELS, type AuditRow } from '../components/SessionBits'
 import { Avatar, CopyButton, Dropdown, MenuItem, OsIcon, type Tone, useToast } from '../components/ui'
 import { type SupportSession, api, apiImage, apiUrl, joinUrl, patch, post, upload } from '../lib/api'
-import { ago, bytes, dateTime, osIcon, uptime } from '../lib/format'
+import { ago, bytes, dateTime, dateTimeNY, lastSeenText, osIcon, uptime } from '../lib/format'
 import { matches } from '../lib/search'
 import { computerName, isExpired, isLive, useStore } from '../lib/store'
 import { type SessionPanel, closeSessionWindow, openSessionWindow, openSessionWindows } from '../lib/windows'
@@ -605,7 +605,7 @@ function Row({ s, selected, checked, showThumb, chatOpen, onSelect, onCheck, onJ
     ? <span className="text-warn">Dropped · retrying</span>
     : live
       ? (s.connected_since ? `Up ${uptime(s.connected_since)}` : null)
-      : lastSeen ? `Last seen ${ago(lastSeen)}`
+      : lastSeen ? `Last seen ${lastSeenText(lastSeen)}`
       : `Created ${ago(s.created_at)}`
   return (
     <div role="button" tabIndex={0} aria-current={selected} onClick={onSelect} onDoubleClick={onJoin}
@@ -824,7 +824,7 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
             {since && <span className="tabular-nums">Live for {elapsed(since, now)}</span>}
             {since && computerName(s) && ' · '}
             {computerName(s) && `Host ${computerName(s)}`}
-            {!live && (s.device?.last_seen ?? (computerName(s) ? s.used_at : null)) && <>{computerName(s) ? ' · ' : ''}Last seen {ago(s.device?.last_seen ?? s.used_at)}</>}
+            {!live && (s.device?.last_seen ?? (computerName(s) ? s.used_at : null)) && <>{computerName(s) ? ' · ' : ''}Last seen {lastSeenText(s.device?.last_seen ?? s.used_at)}</>}
           </div>
         </div>
         {s.mode === 'attended' && !s.ended_at && (
@@ -1169,7 +1169,7 @@ function ComputerTab({ s }: { s: SupportSession }) {
     ['Local IPs', g.local_ips?.join(', ') || '—'],
     ['Connector version', g.agent_version || s.device?.agent_version || '—'],
   ]
-  if (s.device) rows.push(['Last seen', s.device_online ? 'Online now' : s.device.last_seen ? `${dateTime(s.device.last_seen)} (${ago(s.device.last_seen)})` : '—'])
+  if (s.device) rows.push(['Last seen', s.device_online ? 'Online now' : s.device.last_seen ? `${dateTimeNY(s.device.last_seen)} (${ago(s.device.last_seen)})` : '—'])
   return <Facts rows={rows} />
 }
 
