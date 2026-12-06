@@ -90,82 +90,67 @@ def _launch_command() -> list[str]:
     return [sys.executable, "-m", "rt_agent", "--run"]
 
 
-def _xml_escape(text: str) -> str:
-    return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                .replace('"', "&quot;"))
+def _win_task_exists() -> bool:
+    """True if the 'RT Agent' scheduled task is actually registered on this machine."""
+    r = subprocess.run(["schtasks", "/Query", "/TN", "RT Agent"], capture_output=True, text=True)
+    return r.returncode == 0
 
 
-def _windows_task_xml(cmd: list[str]) -> str:
-    """A Task Scheduler definition that starts the agent at sign-in and restarts it if it
-    stops, so an always-connected computer stays reachable across reboots and crashes.
-
-    It is deliberately an ordinary, visible task: it shows in Task Scheduler, runs with the
-    signed-in user's normal rights (no elevation, no SYSTEM service), can be stopped, and is
-    removed by 'rt-agent --uninstall'. Nothing here hides it or blocks its removal."""
-    command = _xml_escape(cmd[0])
-    arguments = _xml_escape(subprocess.list2cmdline(cmd[1:]))
-    return (
-        '<?xml version="1.0" encoding="UTF-16"?>\n'
-        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
-        "  <RegistrationInfo><Description>RT remote support agent. Starts at sign-in and "
-        "reconnects on its own. Visible here and removable with 'rt-agent --uninstall'."
-        "</Description></RegistrationInfo>\n"
-        "  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\n"
-        '  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType>'
-        "<RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\n"
-        "  <Settings>\n"
-        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n"
-        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n"
-        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n"
-        "    <AllowHardTerminate>true</AllowHardTerminate>\n"
-        "    <StartWhenAvailable>true</StartWhenAvailable>\n"
-        "    <AllowStartOnDemand>true</AllowStartOnDemand>\n"
-        "    <Enabled>true</Enabled>\n"
-        "    <Hidden>false</Hidden>\n"
-        "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n"
-        "    <RestartOnFailure><Interval>PT1M</Interval><Count>99</Count></RestartOnFailure>\n"
-        "  </Settings>\n"
-        f'  <Actions Context="Author"><Exec><Command>{command}</Command>'
-        f"<Arguments>{arguments}</Arguments></Exec></Actions>\n"
-        "</Task>\n"
-    )
-
-
-def install_autostart() -> str:
+def install_autostart() -> tuple[bool, str]:
+    """Register the auto-start entry so an always-connected computer reconnects on its own
+    after a reboot. Returns (ok, message): ok is False when the entry could not be created,
+    so the installer can say so loudly instead of leaving a computer that looks installed but
+    silently never comes back."""
     cmd = _launch_command()
     if sys.platform == "win32":
         import tempfile
-        # schtasks /TR needs the program path in its own quotes once there are arguments,
-        # or it mis-parses the command and fails with exit status 1.
-        tr = f'"{cmd[0]}"'
-        if len(cmd) > 1:
-            tr += " " + subprocess.list2cmdline(cmd[1:])
-        fd, xml_path = tempfile.mkstemp(suffix=".xml")
+        exe = cmd[0]
+        arg = subprocess.list2cmdline(cmd[1:]) or "--run"
+        # Register-ScheduledTask succeeds on locked-down machines where 'schtasks /Create /XML'
+        # is quietly refused. The task is an ordinary, visible logon task: it shows in Task
+        # Scheduler, runs with the user's normal rights (no SYSTEM service, no elevation to run),
+        # restarts itself if it stops, and is removed by 'rt-agent --uninstall'.
+        ps = (
+            "$ErrorActionPreference='Stop'\n"
+            "$exe=@'\n" + exe + "\n'@\n"
+            "$a=New-ScheduledTaskAction -Execute $exe -Argument '" + arg + "'\n"
+            "$t=New-ScheduledTaskTrigger -AtLogOn\n"
+            "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+            "-StartWhenAvailable -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) "
+            "-ExecutionTimeLimit ([TimeSpan]::Zero)\n"
+            "Register-ScheduledTask -TaskName 'RT Agent' -Action $a -Trigger $t -Settings $s -Force | Out-Null\n"
+            "if(-not (Get-ScheduledTask -TaskName 'RT Agent' -ErrorAction SilentlyContinue)){exit 1}\n"
+        )
+        fd, ps_path = tempfile.mkstemp(suffix=".ps1")
         try:
-            with os.fdopen(fd, "w", encoding="utf-16") as f:
-                f.write(_windows_task_xml(cmd))
-            subprocess.run(["schtasks", "/Create", "/F", "/TN", "RT Agent", "/XML", xml_path],
-                           check=True, capture_output=True, text=True)
-            return ("Scheduled task 'RT Agent' starts at sign-in and restarts itself if it stops. "
-                    "It is listed in Task Scheduler and removed with 'rt-agent --uninstall'.")
-        except (OSError, subprocess.CalledProcessError):
-            # If the richer definition is refused, fall back to a plain login task. A failure
-            # here is not fatal: the agent is already running, so report it instead of crashing.
-            try:
-                subprocess.run(["schtasks", "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED",
-                                "/TN", "RT Agent", "/TR", tr],
-                               check=True, capture_output=True, text=True)
-                return "Scheduled task 'RT Agent' runs at every login."
-            except (OSError, subprocess.CalledProcessError) as exc:
-                err = (getattr(exc, "stderr", "") or getattr(exc, "stdout", "") or "").strip()
-                detail = err.splitlines()[-1].strip() if err else ""
-                return ("Could not register auto-start"
-                        + (f" ({detail})" if detail else "")
-                        + ". The agent is running now; set it to start automatically later with "
-                          "'rt-agent --install', or add 'RT Agent' in Task Scheduler by hand.")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(ps)
+            run_file = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-File", ps_path]
+            # 1) try as the current user; registering your own logon task usually needs no admin
+            first = subprocess.run(run_file, capture_output=True, text=True)
+            if _win_task_exists():
+                return True, ("Auto-start installed: the 'RT Agent' task starts the connector at "
+                              "sign-in and restarts it if it stops. It is listed in Task Scheduler "
+                              "and removed with 'rt-agent --uninstall'.")
+            # 2) retry with a single administrator prompt (needed on locked-down machines)
+            elevate = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                       "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                       "-ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',"
+                       "'-File','" + ps_path + "'"]
+            subprocess.run(elevate, capture_output=True, text=True)
+            if _win_task_exists():
+                return True, ("Auto-start installed (with administrator approval): the 'RT Agent' "
+                              "task starts the connector at sign-in and restarts it if it stops.")
+            tail = (first.stderr or first.stdout or "").strip().splitlines()
+            detail = tail[-1].strip() if tail else ""
+            return False, ("AUTO-START NOT INSTALLED" + (f" ({detail})" if detail else "")
+                           + ". This computer is connected now, but it will NOT reconnect by itself "
+                             "after a reboot. Re-run the install in an Administrator PowerShell, or add "
+                             "the 'RT Agent' task in Task Scheduler by hand.")
         finally:
             with contextlib.suppress(OSError):
-                os.unlink(xml_path)
+                os.unlink(ps_path)
     if sys.platform == "darwin":
         plist = Path.home() / "Library" / "LaunchAgents" / "com.rt.agent.plist"
         plist.parent.mkdir(parents=True, exist_ok=True)
@@ -174,12 +159,12 @@ def install_autostart() -> str:
             '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
             f"<key>Label</key><string>com.rt.agent</string><key>ProgramArguments</key><array>{args}</array>"
             "<key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>\n")
-        return f"Launch agent written to {plist}. Also grant Screen Recording and Accessibility in System Settings."
+        return True, f"Launch agent written to {plist}. Also grant Screen Recording and Accessibility in System Settings."
     desktop = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / "rt-agent.desktop"
     desktop.parent.mkdir(parents=True, exist_ok=True)
     desktop.write_text("[Desktop Entry]\nType=Application\nName=RT Agent\n"
                        f"Exec={subprocess.list2cmdline(cmd)}\nX-GNOME-Autostart-enabled=true\n")
-    return f"Autostart entry written to {desktop}."
+    return True, f"Autostart entry written to {desktop}."
 
 
 def remove_autostart() -> None:
@@ -237,7 +222,11 @@ def main(argv: list[str] | None = None) -> int:
         save_config(cfg)
         print(f"This computer is registered (device {res['device_id']}).")
         if args.install:
-            print(install_autostart())
+            ok, msg = install_autostart()
+            if ok:
+                print(msg)
+            else:
+                print("\n" + "=" * 64 + "\n!!  " + msg + "\n" + "=" * 64 + "\n")
         print("A red banner will appear on screen whenever a technician connects.")
         if not args.run:
             return 0

@@ -159,6 +159,9 @@ export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => vo
             <Step n={1}>
               <div className="mb-2">On that computer, open {shell} — or open the computer's session <b className="text-fg">Terminal</b> here — and paste this. It downloads the agent, registers the computer and sets it to start on its own:</div>
               <CopyField value={cmd} hint="Does everything in one go. The token works once and expires in 7 days." />
+              {os === 'windows' && (
+                <p className="mt-2 text-[12px] text-muted">If Windows asks for administrator permission, approve it — that step is what lets the computer reconnect on its own after a reboot.</p>
+              )}
             </Step>
             <Step n={2}>The computer appears in <b className="text-fg">My Sessions</b> within a few seconds, marked as always connected. You can then delete its old code session.</Step>
           </ol>
