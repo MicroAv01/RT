@@ -127,9 +127,8 @@ export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => vo
       ? [
           '$d="$env:LOCALAPPDATA\\Programs\\RTAgent"; New-Item -Force -ItemType Directory $d | Out-Null',
           '$e="$d\\rt-agent-windows.exe"',
-          `Invoke-WebRequest "${dl('rt-agent-windows.exe')}" -OutFile $e`,
-          `& $e --server ${server} --enroll ${token} --install`,
-          "Start-Process $e -ArgumentList '--run'",
+          `curl.exe -fL --retry 3 -o $e "${dl('rt-agent-windows.exe')}"`,
+          `if ((Test-Path $e) -and (Get-Item $e).Length -gt 1mb) { & $e --server ${server} --enroll ${token} --install; Start-Process $e -ArgumentList '--run' } else { Write-Host 'Download failed - check the connection and run the command again.' -ForegroundColor Red }`,
         ].join('\n')
       : os === 'linux'
       ? [
