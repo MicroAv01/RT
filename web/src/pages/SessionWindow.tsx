@@ -63,7 +63,7 @@ export default function SessionWindow() {
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [monitor, setMonitor] = useState(0)
   const [canControl, setCanControl] = useState(true)
-  const [viewOnly, setViewOnly] = useState(false)
+  const [viewOnly, setViewOnly] = useState(true)  // open in view-only; the operator toggles to take control
   const [fit, setFit] = useState(true)
   const [quality, setQuality] = useState<QualityKey>('balanced')
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)

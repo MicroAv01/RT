@@ -45,7 +45,7 @@ export default function LiveScreen({ sessionId, onState, onController }: {
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [monitorIndex, setMonitorIndex] = useState(0)
   const [privacy, setPrivacy] = useState(false)
-  const [viewOnly, setViewOnly] = useState(false)
+  const [viewOnly, setViewOnly] = useState(true)  // open in view-only; the operator toggles to take control
   const [recording, setRecording] = useState(false)
   const [recSeconds, setRecSeconds] = useState(0)
   const [fit, setFit] = useState(true)
