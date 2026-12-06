@@ -5,7 +5,9 @@
 //   offline and comes back.
 // - Browsers block windows a page opens without a click unless the site is allowed to
 //   show pop-ups; `blocked` lists the computers that could not be opened for that reason.
-// - The setting is per browser (localStorage), on by default.
+// - The setting is per browser (localStorage), off by default: a connected computer shows
+//   in the panel and opens in its own window only when the admin asks (Open in window /
+//   fullscreen), or turns this on.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SupportSession } from './api'
@@ -15,7 +17,7 @@ const KEY = 'rt_auto_open'
 const RETRY_MS = 8000 // a new window takes a moment to announce itself; don't open it twice
 
 export function useAutoOpen(sessions: SupportSession[], openWindows: Set<number>) {
-  const [enabled, setEnabledState] = useState(() => localStorage.getItem(KEY) !== 'off')
+  const [enabled, setEnabledState] = useState(() => localStorage.getItem(KEY) === 'on')
   const [blocked, setBlocked] = useState<number[]>([])
   const state = useRef({ attempted: new Map<number, number>(), wasOpen: new Set<number>(), dismissed: new Set<number>() })
 
