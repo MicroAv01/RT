@@ -6,6 +6,7 @@ This is a school project the banner is annoying, the supervisor is not intereste
 
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import threading
@@ -114,6 +115,20 @@ class TkUI(BaseUI):
         self.tk = tk
         self.root = tk.Tk()
         self.root.withdraw()
+        # Give every window the RT icon so the taskbar/dock shows the brand mark, not a blank
+        # default box. iconphoto(True, ...) applies to the banner, chat and any later window.
+        # (macOS also uses assets/icon.icns for the dock icon, set at build time.)
+        try:
+            base = getattr(sys, "_MEIPASS", None)
+            icon = os.path.join(base, "icon.png") if base else os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.png")
+            # Not on macOS: there iconphoto would replace the bundle's icon.icns (drawn to
+            # Apple's icon grid) in the Dock with this edge-to-edge PNG.
+            if sys.platform != "darwin" and os.path.exists(icon):
+                self._icon = tk.PhotoImage(file=icon)
+                self.root.iconphoto(True, self._icon)
+        except Exception:
+            pass
         self.calls: queue.Queue = queue.Queue()
         self.banner = None
         self.chat_win = None

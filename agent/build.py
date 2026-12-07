@@ -21,6 +21,7 @@ the .app (Gatekeeper) before giving them to customers.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,10 @@ def main() -> int:
               # pynput picks its backend at runtime; make sure every module is bundled.
               "--collect-submodules", "pynput",
               "--hidden-import", "rt_agent._build"]
+    # Bundle the RT icon so the banner/chat windows show the brand mark in the taskbar/dock
+    # instead of a blank default box.
+    if (HERE / "assets" / "icon.png").exists():
+        common += ["--add-data", f"{HERE / 'assets' / 'icon.png'}{os.pathsep}."]
     try:
         if args.test_build:
             subprocess.run(common + ["--onefile", "--name", "rt-agent-test", str(HERE / "run_agent.py")], check=True, cwd=HERE)
