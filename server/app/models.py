@@ -54,6 +54,9 @@ class EnrollmentToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Placeholder computer created when the install command is generated, so the team sees it
+    # under Waiting before the agent is installed. The enroll call fills this device in.
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
 
 
 class SupportSession(Base):

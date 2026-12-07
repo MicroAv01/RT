@@ -40,3 +40,7 @@ def _migrate() -> None:
     if "used_at" not in cols:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE support_sessions ADD COLUMN used_at TIMESTAMP"))
+    et_cols = {c["name"] for c in insp.get_columns("enrollment_tokens")}
+    if "device_id" not in et_cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE enrollment_tokens ADD COLUMN device_id INTEGER"))

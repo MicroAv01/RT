@@ -376,10 +376,17 @@ class EnrollIn(BaseModel):
 @app.post("/api/enrollment-tokens")
 def create_enrollment_token(body: EnrollIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     token = new_token()
-    db.add(EnrollmentToken(token_hash=hash_token(token), label=body.label.strip(), created_by=user.id,
-                           expires_at=datetime.now(timezone.utc) + timedelta(days=7)))
+    label = body.label.strip()
+    # Create a placeholder computer right away so the team sees it under Waiting before the
+    # agent is installed. The enroll call below fills it in and marks it connected.
+    device = Device(name=label or "New computer", token_hash="pending:" + new_token(), created_by=user.id)
+    db.add(device)
+    db.flush()
+    db.add(SupportSession(name=device.name, mode="unattended", device_id=device.id, created_by=user.id))
+    db.add(EnrollmentToken(token_hash=hash_token(token), label=label, created_by=user.id,
+                           expires_at=datetime.now(timezone.utc) + timedelta(days=7), device_id=device.id))
     db.commit()
-    audit(db, "enrollment_token_created", user_id=user.id, detail=body.label, ip=client_ip(request))
+    audit(db, "enrollment_token_created", user_id=user.id, detail=label, ip=client_ip(request))
     return {"token": token, "expires_in_days": 7}
 
 
@@ -420,6 +427,26 @@ def agent_enroll(body: AgentEnrollIn, request: Request, db: Session = Depends(ge
             device.info = body.info
             device.last_ip = ip
             reused = True
+    # Otherwise fill in the placeholder created when this install command was generated, so its
+    # Waiting row becomes this live computer instead of a duplicate appearing.
+    if device is None and et.device_id:
+        ph = db.get(Device, et.device_id)
+        if ph is not None:
+            device = ph
+            device.hostname = hostname
+            device.os = str(body.info.get("os", ""))[:120]
+            device.agent_version = body.version[:40]
+            device.token_hash = hash_token(device_token)
+            device.info = body.info
+            device.last_ip = ip
+            if not (device.name or "").strip() or device.name == "New computer":
+                device.name = et.label or hostname or "Computer"
+    # A real reinstall reused an existing device above, so retire this token's unused placeholder.
+    if reused and et.device_id and device is not None and device.id != et.device_id:
+        ph = db.get(Device, et.device_id)
+        if ph is not None:
+            for ps in db.query(SupportSession).filter(SupportSession.device_id == ph.id, SupportSession.ended_at.is_(None)).all():
+                ps.ended_at = datetime.now(timezone.utc)
     if device is None:
         device = Device(name=et.label or hostname or "Computer", hostname=hostname,
                         os=str(body.info.get("os", ""))[:120], agent_version=body.version[:40],

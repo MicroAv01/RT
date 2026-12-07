@@ -33,7 +33,11 @@ function statusOfRow(s: SupportSession): Status {
   if (s.ended_at) return { tone: 'idle', label: s.mode === 'unattended' ? 'Removed' : 'Ended' }
   if (s.reconnecting && isLive(s)) return { tone: 'warn', label: 'Reconnecting' }
   if (s.mode === 'unattended') {
-    if (!s.device_online) return { tone: 'idle', label: 'Offline' }
+    if (!s.device_online) {
+      // Never connected yet (install command generated, agent not installed) = Waiting;
+      // a computer that was seen before and is now unreachable = Offline.
+      return s.device?.last_seen ? { tone: 'idle', label: 'Offline' } : { tone: 'warn', label: 'Waiting' }
+    }
     return s.operators > 0 ? { tone: 'accent', label: 'In session' } : { tone: 'ok', label: 'Connected' }
   }
   if (s.guest_connected && s.consent) return s.operators > 0 ? { tone: 'accent', label: 'In session' } : { tone: 'ok', label: 'Connected' }
