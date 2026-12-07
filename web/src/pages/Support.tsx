@@ -845,7 +845,7 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
           </div>
         </div>
         <Preview sessionId={s.id} name={computerName(s)} connected={connected} live={live} now={now} isOpen={isOpen}
-          old={live && oldConnector(s)} onPopOut={() => openSessionWindow(s.id, { isOpen })} onController={setCtrl} />
+          old={live && oldConnector(s)} onPopOut={() => openSessionWindow(s.id, { isOpen })} onController={setCtrl} startInControl={s.mode === 'unattended'} />
         {/* displays strip */}
         {ctrl && ctrl.monitors.length > 0 && (
           <div className="mt-2.5 flex items-center gap-3 pl-1.5">
@@ -977,9 +977,9 @@ function oldConnector(s: SupportSession) {
  * - Open in its own window: the small picture the connector sends every few seconds.
  * - Before that (or offline): a drawing stands in.
  */
-function Preview({ sessionId, name, connected, live, now, isOpen, old, onPopOut, onController }: {
+function Preview({ sessionId, name, connected, live, now, isOpen, old, onPopOut, onController, startInControl }: {
   sessionId: number; name: string; connected: boolean; live: boolean; now: number; isOpen: boolean; old: boolean; onPopOut: () => void
-  onController?: (c: LiveController) => void
+  onController?: (c: LiveController) => void; startInControl?: boolean
 }) {
   const clock = new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const inline = live && !isOpen
@@ -997,7 +997,7 @@ function Preview({ sessionId, name, connected, live, now, isOpen, old, onPopOut,
     <>
     <div className="group relative aspect-[16/9] w-full overflow-hidden rounded-lg bg-gradient-to-br from-[#182746] to-[#0d1730] select-none">
       {thumb && live && !(inline && inlineState === 'live') && <img src={thumb} alt="" className="absolute inset-0 size-full bg-black object-contain" />}
-      {inline && <LiveScreen key={`${sessionId}-${nonce}`} sessionId={sessionId} onState={setInlineState} onController={onController} />}
+      {inline && <LiveScreen key={`${sessionId}-${nonce}`} sessionId={sessionId} onState={setInlineState} onController={onController} startInControl={startInControl} />}
       {live && (
         <button type="button" onClick={onPopOut} title={isOpen ? 'Bring the session window to the front' : 'Open in its own window, with chat, files and terminal'}
           className="absolute top-2 right-2 z-10 inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[11px] font-medium text-white opacity-80 backdrop-blur transition hover:bg-black/75 hover:opacity-100">

@@ -34,8 +34,8 @@ export type LiveController = {
  * clicked. It renders the screen plus the LIVE / REC / View only badges; the control bar
  * and the displays strip are rendered by the parent through onController.
  */
-export default function LiveScreen({ sessionId, onState, onController }: {
-  sessionId: number; onState?: (s: 'starting' | 'live' | 'lost') => void; onController?: (c: LiveController) => void
+export default function LiveScreen({ sessionId, onState, onController, startInControl }: {
+  sessionId: number; onState?: (s: 'starting' | 'live' | 'lost') => void; onController?: (c: LiveController) => void; startInControl?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const decoderRef = useRef<FrameDecoder | null>(null)
@@ -45,7 +45,7 @@ export default function LiveScreen({ sessionId, onState, onController }: {
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [monitorIndex, setMonitorIndex] = useState(0)
   const [privacy, setPrivacy] = useState(false)
-  const [viewOnly, setViewOnly] = useState(true)  // open in view-only; the operator toggles to take control
+  const [viewOnly, setViewOnly] = useState(!startInControl)  // installer PCs open in control; attended sessions in view-only
   const [recording, setRecording] = useState(false)
   const [recSeconds, setRecSeconds] = useState(0)
   const [fit, setFit] = useState(true)
