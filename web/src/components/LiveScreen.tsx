@@ -11,6 +11,7 @@ export type LiveController = {
   canControl: boolean
   viewOnly: boolean
   privacy: boolean
+  privacyError: string | null
   monitors: Monitor[]
   monitorIndex: number
   resolution: string
@@ -45,6 +46,7 @@ export default function LiveScreen({ sessionId, onState, onController, startInCo
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [monitorIndex, setMonitorIndex] = useState(0)
   const [privacy, setPrivacy] = useState(false)
+  const [privacyError, setPrivacyError] = useState<string | null>(null)
   const [viewOnly, setViewOnly] = useState(!startInControl)  // default to control; toggle to view-only
   const [recording, setRecording] = useState(false)
   const [recSeconds, setRecSeconds] = useState(0)
@@ -68,7 +70,7 @@ export default function LiveScreen({ sessionId, onState, onController, startInCo
         if (Array.isArray(m.monitors)) setMonitors(m.monitors as Monitor[])
         if (typeof m.current === 'number') setMonitorIndex(m.current)
       }
-      if (m.type === 'privacy') setPrivacy(Boolean(m.on))
+      if (m.type === 'privacy') { setPrivacy(Boolean(m.on)); setPrivacyError(m.error ? String(m.error) : null) }
       if (m.type === 'agent_status' && !m.connected) { setHasFrame(false); decoderRef.current?.reset() }
     },
   }), [sessionId])
@@ -148,11 +150,11 @@ export default function LiveScreen({ sessionId, onState, onController, startInCo
   // Publish state + actions to the parent whenever anything meaningful changes.
   useEffect(() => {
     onController?.({
-      hasFrame, canControl, viewOnly, privacy, monitors, monitorIndex, resolution, recording, recSeconds, fit, zoom,
+      hasFrame, canControl, viewOnly, privacy, privacyError, monitors, monitorIndex, resolution, recording, recSeconds, fit, zoom,
       setFit, cycleZoom, setViewOnly, toggleBlank, setMonitor, sendSpecial, screenshot, toggleRecording,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasFrame, canControl, viewOnly, privacy, monitors, monitorIndex, resolution, recording, recSeconds, fit, zoom])
+  }, [hasFrame, canControl, viewOnly, privacy, privacyError, monitors, monitorIndex, resolution, recording, recSeconds, fit, zoom])
 
   // The picture is letterboxed inside the canvas box (object-fit: contain): map a pointer
   // position to 0..1 of the remote screen.

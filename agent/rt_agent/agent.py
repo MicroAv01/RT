@@ -275,16 +275,12 @@ class Agent:
             await asyncio.sleep(max(0.0, 1.0 / self.fps - (time.monotonic() - started)))
 
     async def _privacy_request(self, on: bool, op: str | None) -> None:
-        """Hide screen. On a support session (a code) the person at the computer is asked first;
-        on an always-connected computer it was agreed when the connector was installed."""
+        """Hide the screen. The black cover carries a notice and the red banner stays on top, so
+        the person still knows the computer is being worked on; they are not asked to approve."""
         error = None
         if on and not self.privacy:
             if not self.ui.can_hide_screen():
                 error = "This computer cannot hide its screen (Windows 10 version 2004 or later only)."
-            elif not self.unattended:
-                name = self.operators.get(op or "", self.technician)
-                if not await asyncio.to_thread(self.ui.ask_privacy, name):
-                    error = "The team member said no to hiding their screen."
         if error is None:
             error = await asyncio.to_thread(self._set_privacy, on)
         await self.send({"type": "privacy", "on": self.privacy, **({"error": error, "op": op} if error else {})})

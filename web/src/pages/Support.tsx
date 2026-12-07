@@ -844,6 +844,15 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
               onClick={() => openSessionWindow(s.id, { full: true, isOpen })}><IconFullscreen /></button>
           </div>
         </div>
+        {ctrl?.privacy && (
+          <div className="mb-2.5 flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
+            <IconEyeOff className="size-4 shrink-0" />
+            <span className="flex-1">The person's screen is <b>blanked</b> — they can't see their desktop. Click <b>Screen hidden</b> above to show it again.</span>
+          </div>
+        )}
+        {ctrl?.privacyError && (
+          <div className="mb-2.5 rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-[12.5px] text-danger">{ctrl.privacyError}</div>
+        )}
         <Preview sessionId={s.id} name={computerName(s)} connected={connected} live={live} now={now} isOpen={isOpen}
           old={live && oldConnector(s)} onPopOut={() => openSessionWindow(s.id, { isOpen })} onController={setCtrl} startInControl />
         {/* displays strip */}
