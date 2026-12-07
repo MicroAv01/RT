@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from urllib import request as urlrequest
 from urllib.error import HTTPError
@@ -221,7 +222,16 @@ def main(argv: list[str] | None = None) -> int:
         cfg.update(server=server, device_token=res["device_token"])
         save_config(cfg)
         print(f"This computer is registered (device {res['device_id']}).")
-        if args.install:
+        if args.install and args.run:
+            # Set up auto-start in the background so it never blocks the connection. On a
+            # locked-down machine the task needs admin and install_autostart() waits on a UAC
+            # prompt; doing that before connecting left the agent stuck and the computer never
+            # appeared for the team. Connect first; register the task alongside it.
+            def _bg_install() -> None:
+                ok, msg = install_autostart()
+                print(msg if ok else "\n" + "=" * 64 + "\n!!  " + msg + "\n" + "=" * 64 + "\n")
+            threading.Thread(target=_bg_install, name="rt-autostart", daemon=True).start()
+        elif args.install:
             ok, msg = install_autostart()
             if ok:
                 print(msg)
