@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { type SupportSession, joinUrl, post, serverOrigin } from '../lib/api'
 import { IconArrowRight, IconCheck, IconCopy, IconLink, IconShield } from './Icons'
 import { PasswordInput } from './PasswordInput'
@@ -76,7 +76,7 @@ export function NewSessionDialog({ onClose, onCreated }: { onClose: () => void; 
 }
 
 export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => void; initialLabel?: string }) {
-  const [label, setLabel] = useState(initialLabel ?? '')
+  const [label] = useState(initialLabel ?? '')
   const [token, setToken] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [os, setOs] = useState<'windows' | 'mac' | 'linux'>('windows')
@@ -96,6 +96,14 @@ export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => vo
       setBusy(false)
     }
   }
+
+  // Brand-new computer (opened from Create): no name step — generate the command straight away.
+  // One action gets the technician to a ready-to-paste command; the computer can be renamed
+  // later from the list. A computer we already know (reinstall) keeps its confirm step below.
+  useEffect(() => {
+    if (!initialLabel) void create(undefined, '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // When opened for a computer we already know (from inside a session), we keep its existing
   // name — no retyping. We show a confirm step first and wait for the technician to click Next,
@@ -175,19 +183,23 @@ export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => vo
     )
   }
 
+  // Brand-new computer, command not ready yet: generating (or an error with retry). No name form.
   return (
-    <Modal title="Add a computer" description="For computers you manage and connect to without a code." onClose={onClose}>
-      <form onSubmit={create} className="space-y-5">
-        <div>
-          <label className="label" htmlFor="clabel">Computer name</label>
-          <input id="clabel" className="input" autoFocus placeholder="e.g. Reception PC" value={label} maxLength={120} onChange={(e) => setLabel(e.target.value)} />
+    <Modal title="Add a computer" description="One command sets it up and keeps it always connected." onClose={onClose} width="max-w-xl">
+      {error ? (
+        <div className="space-y-4">
+          <p className="rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">{error}</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn-primary" onClick={() => void create(undefined, '')}>Try again</button>
+          </div>
         </div>
-        {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary">Create install command</button>
+      ) : (
+        <div className="flex items-center gap-3 py-8 text-[13px] text-muted">
+          <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-line border-t-accent" />
+          Preparing the install command…
         </div>
-      </form>
+      )}
     </Modal>
   )
 }

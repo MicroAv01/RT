@@ -316,36 +316,14 @@ export default function Support({ setDialog }: { setDialog: (d: Dialog) => void 
       <aside className="flex w-full xl:w-[242px] shrink-0 flex-col border-b xl:border-r xl:border-b-0 border-line bg-surface px-4 py-5">
         <h1 className="text-[18px] leading-tight font-semibold tracking-tight text-fg">Support</h1>
         <p className="mt-1.5 text-[12px] leading-[1.5] text-muted">Provide on-demand support for any device on the internet.</p>
-        <div className="mt-[18px]">
-          <Dropdown align="left" width="w-[360px] whitespace-nowrap" trigger={(isOpen, toggleMenu) => (
-            <button className="btn-primary h-[34px] w-full rounded-md text-[12.5px] font-semibold" aria-expanded={isOpen} onClick={toggleMenu}><IconPlus />Create</button>
-          )}>
-            {(close) => (
-              <>
-                {/* Always-connected is the one to pick for machines you support every day:
-                    no codes and it reconnects on its own. Highlight it as the recommended option. */}
-                <button onClick={() => { close(); setDialog('computer') }}
-                  className="flex w-full items-start gap-2.5 rounded-lg border border-accent/30 bg-accent-soft/50 px-2.5 py-2 text-left transition-colors hover:bg-accent-soft [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0">
-                  <IconServer className="text-accent" />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 text-[13px] font-semibold text-fg">
-                      Always-connected computer
-                      <span className="rounded-full bg-accent px-1.5 py-[1px] text-[9.5px] font-semibold tracking-wide text-accent-fg uppercase">Recommended</span>
-                    </span>
-                    <span className="mt-0.5 block text-[11px] text-muted">No codes — reconnects on its own after reboots</span>
-                  </span>
-                </button>
-                <button onClick={() => { close(); setDialog('session') }}
-                  className="mt-0.5 flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-surface-2 [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-fg-2">
-                  <IconLifebuoy />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] text-fg-2">Support session</span>
-                    <span className="mt-0.5 block text-[11px] text-muted">One-off help — the guest enters a code</span>
-                  </span>
-                </button>
-              </>
-            )}
-          </Dropdown>
+        {/* One action: Create goes straight to the always-connected install command — no mode
+            menu, no name step. The occasional one-off code sits as a small link underneath. */}
+        <div className="mt-[18px] space-y-1.5">
+          <button className="btn-primary h-[34px] w-full rounded-md text-[12.5px] font-semibold" onClick={() => setDialog('computer')}><IconPlus />Create</button>
+          <button onClick={() => setDialog('session')}
+            className="flex w-full items-center justify-center gap-1.5 text-[11.5px] text-muted transition-colors hover:text-fg">
+            <IconLifebuoy className="size-3.5" />One-off help with a code
+          </button>
         </div>
         <button onClick={() => { setPaletteQuery(''); setPaletteOpen(true) }}
           className="mt-2 flex h-8 w-full items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-[12px] text-muted transition-colors hover:border-accent/40 hover:text-fg">
