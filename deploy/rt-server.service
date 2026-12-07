@@ -10,7 +10,11 @@ WorkingDirectory=/opt/rt/server
 EnvironmentFile=/etc/rt-server.env
 # One worker: live sessions are held in memory, so every agent and technician
 # window for a session must reach the same process.
-ExecStart=/opt/rt/server/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010 --workers 1 --proxy-headers --ws-ping-interval 20 --ws-ping-timeout 20
+ExecStart=/opt/rt/server/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010 --workers 1 --proxy-headers --ws-ping-interval 20 --ws-ping-timeout 20 --timeout-graceful-shutdown 5
+# Live sessions keep websockets open forever, so a graceful stop never finishes on
+# its own; without these a restart hung for systemd's 90 s default and the site was
+# down that whole time. Agents and windows reconnect by themselves.
+TimeoutStopSec=15
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
