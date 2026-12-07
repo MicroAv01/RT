@@ -845,7 +845,7 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
           </div>
         </div>
         <Preview sessionId={s.id} name={computerName(s)} connected={connected} live={live} now={now} isOpen={isOpen}
-          old={live && oldConnector(s)} onPopOut={() => openSessionWindow(s.id, { isOpen })} onController={setCtrl} startInControl={s.mode === 'unattended'} />
+          old={live && oldConnector(s)} onPopOut={() => openSessionWindow(s.id, { isOpen })} onController={setCtrl} startInControl />
         {/* displays strip */}
         {ctrl && ctrl.monitors.length > 0 && (
           <div className="mt-2.5 flex items-center gap-3 pl-1.5">

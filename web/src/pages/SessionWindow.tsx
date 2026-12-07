@@ -63,7 +63,7 @@ export default function SessionWindow() {
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [monitor, setMonitor] = useState(0)
   const [canControl, setCanControl] = useState(true)
-  const [viewOnly, setViewOnly] = useState(true)  // open in view-only; the operator toggles to take control
+  const [viewOnly, setViewOnly] = useState(false)  // open in control so the team can work right away; toggle to view-only
   const [fit, setFit] = useState(true)
   const [quality, setQuality] = useState<QualityKey>('balanced')
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)
@@ -190,9 +190,6 @@ export default function SessionWindow() {
     api<SupportSession>(`/sessions/${id}`).then((s) => {
       setSession(s)
       modeRef.current = s.mode
-      // Installer (always-on) computers: the owner consented at install, so open in control
-      // and let the technician work right away. Attended code sessions stay view-only.
-      if (s.mode === 'unattended') setViewOnly(false)
       setInfo((i) => (i.hostname ? i : s.guest_info))
       if (s.ended_at) setEnded('This session has ended')
     }).catch(() => setEnded('Session not found'))

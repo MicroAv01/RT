@@ -45,7 +45,7 @@ export default function LiveScreen({ sessionId, onState, onController, startInCo
   const [monitors, setMonitors] = useState<Monitor[]>([])
   const [monitorIndex, setMonitorIndex] = useState(0)
   const [privacy, setPrivacy] = useState(false)
-  const [viewOnly, setViewOnly] = useState(!startInControl)  // installer PCs open in control; attended sessions in view-only
+  const [viewOnly, setViewOnly] = useState(!startInControl)  // default to control; toggle to view-only
   const [recording, setRecording] = useState(false)
   const [recSeconds, setRecSeconds] = useState(0)
   const [fit, setFit] = useState(true)
