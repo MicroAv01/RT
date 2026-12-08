@@ -119,6 +119,18 @@ export default function GroupWatch() {
     if (filter === 'all') return true
     return wallStatus(s).key === filter
   }).sort((a, b) => rank(a) - rank(b)), [rows, filter])
+  const offlineShown = shown.filter((s) => wallStatus(s).key === 'offline')
+  const activeShown = shown.filter((s) => wallStatus(s).key !== 'offline')
+
+  const gridOf = (list: SupportSession[]) => compact
+    ? <div className="space-y-2">{list.map((s) => <WallCard key={s.id} s={s} compact />)}</div>
+    : <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">{list.map((s) => <WallCard key={s.id} s={s} compact={false} />)}</div>
+  const sectionHead = (label: string, n: number, dot: string) => (
+    <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold tracking-wider text-muted uppercase">
+      <span className={`size-1.5 rounded-full ${dot}`} />{label}<span className="tabular-nums opacity-70">{n}</span>
+      <span className="ml-1 h-px flex-1 bg-line" />
+    </div>
+  )
 
   const tabs = [
     { key: 'all' as const, label: 'All', count: counts.all },
@@ -159,12 +171,13 @@ export default function GroupWatch() {
           <div className="grid h-full place-items-center text-[13px] text-muted">
             <div className="flex flex-col items-center gap-2"><IconMonitor className="size-7 text-muted/50" /><span>No computers here right now.</span></div>
           </div>
-        ) : compact ? (
-          <div className="space-y-2">{shown.map((s) => <WallCard key={s.id} s={s} compact />)}</div>
+        ) : filter === 'all' ? (
+          <>
+            {activeShown.length > 0 && <section>{sectionHead('Online', activeShown.length, 'bg-ok')}{gridOf(activeShown)}</section>}
+            {offlineShown.length > 0 && <section className={activeShown.length ? 'mt-7' : ''}>{sectionHead('Offline', offlineShown.length, 'bg-muted/50')}{gridOf(offlineShown)}</section>}
+          </>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-            {shown.map((s) => <WallCard key={s.id} s={s} compact={false} />)}
-          </div>
+          gridOf(shown)
         )}
       </div>
     </div>
