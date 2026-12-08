@@ -138,19 +138,19 @@ export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => vo
           'Stop-Process -Name rt-agent-windows -Force -ErrorAction SilentlyContinue; Remove-Item $e -Force -ErrorAction SilentlyContinue',
           `curl.exe -fL --retry 3 -o $e "${dl('rt-agent-windows.exe')}"`,
           `if ($LASTEXITCODE -eq 0 -and (Test-Path $e) -and (Get-Item $e).Length -gt 1mb) { Start-Process $e -ArgumentList '--server','${server}','--enroll','${token}','--install','--run' } else { Write-Host 'Download failed - close any RT error windows, then run the command again.' -ForegroundColor Red }`,
-        ].join('\n')
+        ].join('; ')
       : os === 'linux'
       ? [
           'mkdir -p ~/.local/bin && e=~/.local/bin/rt-agent',
           `curl -fsSL "${dl('rt-agent-linux')}" -o "$e" && chmod +x "$e"`,
           `"$e" --server ${server} --enroll ${token} --install && "$e" --run &`,
-        ].join('\n')
+        ].join('; ')
       : [
           'd="$HOME/Applications/RTAgent"; mkdir -p "$d"',
           `curl -fsSL "${dl('rt-agent-mac.zip')}" -o /tmp/rt-agent-mac.zip && unzip -oq /tmp/rt-agent-mac.zip -d "$d"`,
           `e="$(find "$d" -type f -perm +111 -name 'rt-agent*' | head -1)"; chmod +x "$e"`,
           `"$e" --server ${server} --enroll ${token} --install && "$e" --run &`,
-        ].join('\n')
+        ].join('; ')
     const shell = os === 'windows' ? 'PowerShell' : 'Terminal'
     return (
       <Modal title={`Install on ${label || 'the computer'}`} description="One command — paste it once on the computer you are adding." onClose={onClose} width="max-w-xl">
