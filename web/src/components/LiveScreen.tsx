@@ -5,6 +5,9 @@ import { IconCamera, IconKeyboard, IconMonitor, IconUpload } from './Icons'
 
 type Monitor = { index: number; width: number; height: number; primary?: boolean }
 
+/** Live resource usage the connector streams while connected. */
+export type GuestStats = { cpu_percent?: number; ram_used?: number; ram_total?: number }
+
 /** Live-screen state and actions, lifted so the detail pane can place controls around it. */
 export type LiveController = {
   hasFrame: boolean
@@ -35,8 +38,9 @@ export type LiveController = {
  * clicked. It renders the screen plus the LIVE / REC / View only badges; the control bar
  * and the displays strip are rendered by the parent through onController.
  */
-export default function LiveScreen({ sessionId, onState, onController, startInControl }: {
-  sessionId: number; onState?: (s: 'starting' | 'live' | 'lost') => void; onController?: (c: LiveController) => void; startInControl?: boolean
+export default function LiveScreen({ sessionId, onState, onController, onStats, startInControl }: {
+  sessionId: number; onState?: (s: 'starting' | 'live' | 'lost') => void; onController?: (c: LiveController) => void
+  onStats?: (s: GuestStats) => void; startInControl?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const decoderRef = useRef<FrameDecoder | null>(null)
@@ -60,6 +64,8 @@ export default function LiveScreen({ sessionId, onState, onController, startInCo
   const recRef = useRef<{ rec: MediaRecorder; timer: number; chunks: Blob[] } | null>(null)
   const stateRef = useRef(onState)
   stateRef.current = onState
+  const statsRef = useRef(onStats)
+  statsRef.current = onStats
 
   const socket = useMemo(() => new SessionSocket(sessionId, {
     onState: (s) => { if (s !== 'open') { setHasFrame(false); decoderRef.current?.reset(); stateRef.current?.('lost') } },
@@ -71,6 +77,7 @@ export default function LiveScreen({ sessionId, onState, onController, startInCo
         if (typeof m.current === 'number') setMonitorIndex(m.current)
       }
       if (m.type === 'privacy') { setPrivacy(Boolean(m.on)); setPrivacyError(m.error ? String(m.error) : null) }
+      if (m.type === 'stats' && m.stats) statsRef.current?.(m.stats as GuestStats)
       if (m.type === 'agent_status' && !m.connected) { setHasFrame(false); decoderRef.current?.reset() }
     },
   }), [sessionId])

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { Dialog } from '../components/AppShell'
 import ChatBox from '../components/ChatBox'
-import LiveScreen, { type LiveController } from '../components/LiveScreen'
+import LiveScreen, { type GuestStats, type LiveController } from '../components/LiveScreen'
 import {
   IconBubble, IconCheck, IconCrosshair, IconDownload, IconFile, IconFullscreen, IconHistory, IconHourglass, IconJoin,
   IconEyeOff, IconKeyboard, IconLifebuoy, IconMaximize, IconMonitor, IconMore, IconNotes, IconPencil, IconPlus, IconPower, IconRefresh, IconSearch, IconServer,
@@ -780,6 +780,7 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
   const { reload } = useStore()
   const toast = useToast()
   const [ctrl, setCtrl] = useState<LiveController | null>(null)
+  const [stats, setStats] = useState<GuestStats | null>(null)
   const g = s.guest_info
   const system = g.os ? `${osIcon(g.os)}${g.os_version ? ` ${g.os_version}` : ''}` : '—'
   const recLabel = ctrl?.recording ? `Stop · ${Math.floor(ctrl.recSeconds / 60)}:${String(ctrl.recSeconds % 60).padStart(2, '0')}` : 'Record'
@@ -854,7 +855,7 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
           <div className="mb-2.5 rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-[12.5px] text-danger">{ctrl.privacyError}</div>
         )}
         <Preview sessionId={s.id} name={computerName(s)} connected={connected} live={live} now={now} isOpen={isOpen}
-          old={live && oldConnector(s)} onPopOut={() => openSessionWindow(s.id, { isOpen })} onController={setCtrl} startInControl />
+          old={live && oldConnector(s)} onPopOut={() => openSessionWindow(s.id, { isOpen })} onController={setCtrl} onStats={setStats} startInControl />
         {/* displays strip */}
         {ctrl && ctrl.monitors.length > 0 && (
           <div className="mt-2.5 flex items-center gap-3 pl-1.5">
@@ -881,6 +882,8 @@ function StartTab({ s, audit, latency, isOpen, nameRef, setDialog }: {
             title="Round trip from this browser to the server" />
         </dl>
       </div>
+
+      <DevicePanel s={s} stats={stats} />
 
       {s.mode === 'attended' && s.code && !s.ended_at && <InviteCard s={s} />}
       {!s.ended_at && (
@@ -986,9 +989,9 @@ function oldConnector(s: SupportSession) {
  * - Open in its own window: the small picture the connector sends every few seconds.
  * - Before that (or offline): a drawing stands in.
  */
-function Preview({ sessionId, name, connected, live, now, isOpen, old, onPopOut, onController, startInControl }: {
+function Preview({ sessionId, name, connected, live, now, isOpen, old, onPopOut, onController, onStats, startInControl }: {
   sessionId: number; name: string; connected: boolean; live: boolean; now: number; isOpen: boolean; old: boolean; onPopOut: () => void
-  onController?: (c: LiveController) => void; startInControl?: boolean
+  onController?: (c: LiveController) => void; onStats?: (s: GuestStats) => void; startInControl?: boolean
 }) {
   const clock = new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const inline = live && !isOpen
@@ -1006,7 +1009,7 @@ function Preview({ sessionId, name, connected, live, now, isOpen, old, onPopOut,
     <>
     <div className="group relative aspect-[16/9] w-full overflow-hidden rounded-lg bg-gradient-to-br from-[#182746] to-[#0d1730] select-none">
       {thumb && live && !(inline && inlineState === 'live') && <img src={thumb} alt="" className="absolute inset-0 size-full bg-black object-contain" />}
-      {inline && <LiveScreen key={`${sessionId}-${nonce}`} sessionId={sessionId} onState={setInlineState} onController={onController} startInControl={startInControl} />}
+      {inline && <LiveScreen key={`${sessionId}-${nonce}`} sessionId={sessionId} onState={setInlineState} onController={onController} onStats={onStats} startInControl={startInControl} />}
       {live && (
         <button type="button" onClick={onPopOut} title={isOpen ? 'Bring the session window to the front' : 'Open in its own window, with chat, files and terminal'}
           className="absolute top-2 right-2 z-10 inline-flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-[11px] font-medium text-white opacity-80 backdrop-blur transition hover:bg-black/75 hover:opacity-100">
@@ -1141,6 +1144,71 @@ function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+/** A usage bar: CPU, memory or disk. Amber from 75%, red from 90%. */
+function Meter({ label, pct, text }: { label: string; pct: number | null; text: string }) {
+  const p = pct == null ? 0 : Math.max(0, Math.min(100, pct))
+  const tone = pct == null ? 'bg-line' : p >= 90 ? 'bg-danger' : p >= 75 ? 'bg-warn' : 'bg-accent'
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between text-[11.5px]">
+        <span className="text-muted">{label}</span>
+        <span className="font-medium text-fg tabular-nums">{text}</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
+        <div className={`h-full rounded-full ${tone} transition-[width] duration-500`} style={{ width: `${p}%` }} />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * PC details on the support page: live CPU/RAM meters (from the connector's stats stream
+ * while connected), disk usage and uptime (from the computer's reported info). Internet
+ * speed and last shutdown read "—" until the connector reports them.
+ */
+function DevicePanel({ s, stats }: { s: SupportSession; stats: GuestStats | null }) {
+  const g = s.guest_info
+  if (!computerName(s) && !g.os) return null
+  const ramTotal = stats?.ram_total ?? g.ram_total
+  const ramUsed = stats?.ram_used
+  const ramPct = ramUsed != null && ramTotal ? (ramUsed / ramTotal) * 100 : null
+  const cpuPct = stats?.cpu_percent ?? null
+  const disk = g.disks?.[0]
+  const diskPct = disk && disk.total ? (disk.used / disk.total) * 100 : null
+  const bootIso = g.boot_time ? new Date(g.boot_time * 1000).toISOString() : null
+  const facts: [string, React.ReactNode][] = [
+    ['RAM', ramTotal ? `${ramUsed != null ? `${bytes(ramUsed)} / ` : ''}${bytes(ramTotal)}` : '—'],
+    ['CPU', g.cpu_count ? `${g.cpu_count} cores${cpuPct != null ? ` · ${Math.round(cpuPct)}%` : ''}` : '—'],
+    ['System', g.os ? `${osIcon(g.os)}${g.os_version ? ` ${g.os_version}` : ''}` : '—'],
+    ['Disk', disk ? `${bytes(disk.used)} of ${bytes(disk.total)}` : '—'],
+    ['Uptime', bootIso ? uptime(bootIso) : '—'],
+    ['User', g.user || '—'],
+    ['Internet', '—'],
+    ['Last shutdown', '—'],
+  ]
+  return (
+    <div className="card mt-4 p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <IconMonitor className="size-4 text-muted" strokeWidth={1.75} />
+        <span className="text-[13px] font-semibold text-fg">Device</span>
+      </div>
+      <div className="space-y-2.5">
+        <Meter label="CPU" pct={cpuPct} text={cpuPct != null ? `${Math.round(cpuPct)}%` : '—'} />
+        <Meter label="Memory" pct={ramPct} text={ramPct != null ? `${Math.round(ramPct)}%` : '—'} />
+        <Meter label="Disk" pct={diskPct} text={diskPct != null ? `${Math.round(diskPct)}%` : '—'} />
+      </div>
+      <dl className="mt-4 grid grid-cols-2 gap-x-5 gap-y-0.5">
+        {facts.map(([k, v]) => (
+          <div key={k} className="flex items-center justify-between gap-2 border-b border-line/60 py-1.5 text-[12px]">
+            <dt className="shrink-0 text-muted">{k}</dt>
+            <dd className="truncate text-right font-medium text-fg">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )
 }
 
