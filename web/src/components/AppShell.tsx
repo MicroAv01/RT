@@ -8,7 +8,7 @@ import { type ThemePref, useTheme } from '../lib/theme'
 import { openSessionWindow } from '../lib/windows'
 import { AddComputerDialog, NewSessionDialog } from './Dialogs'
 import {
-  IconArrowRight, IconBell, IconHistory, IconLaptop, IconLifebuoy, IconLogout, IconMoon, IconPlus, IconSearch, IconServer,
+  IconArrowRight, IconBell, IconGrid, IconHistory, IconLaptop, IconLifebuoy, IconLogout, IconMoon, IconPlus, IconSearch, IconServer,
   IconSun, IconUsers,
 } from './Icons'
 import { ACTION_LABELS } from './SessionBits'
@@ -67,6 +67,16 @@ export default function AppShell({ children, dialog, setDialog }: { children: Re
                     <IconLifebuoy className="size-[17px]" />
                   </span>
                   <span className={`text-[10px] leading-none font-semibold ${isActive ? 'text-accent' : 'text-muted group-hover:text-fg'}`}>Support</span>
+                </>
+              )}
+            </NavLink>
+            <NavLink to="/watch" title="Group watch" className="group flex w-[46px] flex-col items-center gap-1 rounded-lg py-1 outline-none">
+              {({ isActive }) => (
+                <>
+                  <span className={`grid h-[30px] w-9 place-items-center rounded-lg transition-colors ${isActive ? 'bg-accent-soft text-accent' : 'text-muted group-hover:bg-surface-2 group-hover:text-fg'}`}>
+                    <IconGrid className="size-[17px]" />
+                  </span>
+                  <span className={`text-[10px] leading-none font-semibold ${isActive ? 'text-accent' : 'text-muted group-hover:text-fg'}`}>Watch</span>
                 </>
               )}
             </NavLink>
