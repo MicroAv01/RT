@@ -22,8 +22,8 @@ from .ui import BaseUI
 log = logging.getLogger("rt.agent")
 
 # Preview for the technician's console: a small picture of the screen every few seconds.
-THUMB_SECONDS = 3
-THUMB_WIDTH = 480
+THUMB_SECONDS = 2
+THUMB_WIDTH = 960
 
 VERSION = "0.3.0"  # 0.3.0: no End session button for the person at the computer
 
@@ -131,7 +131,7 @@ class Agent:
         if img.width > THUMB_WIDTH:
             img = img.resize((THUMB_WIDTH, max(1, round(img.height * THUMB_WIDTH / img.width))), Image.BILINEAR)
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=55)
+        img.save(buf, format="JPEG", quality=68)
         return base64.b64encode(buf.getvalue()).decode()
 
     def _set_privacy(self, on: bool) -> str | None:
