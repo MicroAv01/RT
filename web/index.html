@@ -2,7 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <!-- Installable as an app (Chrome/Edge: Install; Safari: Add to Dock) so the console and
+         every remote session window show the RT icon in the Dock/taskbar, not the browser's. -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="RT" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Remote Support Console</title>
     <meta name="theme-color" content="#f3f4f7" />
