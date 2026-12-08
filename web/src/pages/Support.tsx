@@ -587,7 +587,7 @@ function Row({ s, selected, checked, showThumb, chatOpen, onSelect, onCheck, onJ
     ? <span className="text-warn">Dropped · retrying</span>
     : live
       ? (s.connected_since ? `Up ${uptime(s.connected_since)}` : null)
-      : lastSeen ? `Last seen ${lastSeenText(lastSeen)}`
+      : lastSeen ? `Seen ${lastSeenText(lastSeen)}`
       : `Created ${ago(s.created_at)}`
   return (
     <div role="button" tabIndex={0} aria-current={selected} onClick={onSelect} onDoubleClick={onJoin}
@@ -610,7 +610,7 @@ function Row({ s, selected, checked, showThumb, chatOpen, onSelect, onCheck, onJ
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
         <Pill tone={st.tone}>{st.label}</Pill>
-        {rowMeta && <span className="text-[10.5px] whitespace-nowrap tabular-nums text-muted">{rowMeta}</span>}
+        {rowMeta && <span className="max-w-[148px] truncate text-[10.5px] tabular-nums text-muted">{rowMeta}</span>}
       </span>
       {live || s.chat_unread > 0 || chatOpen ? (
         <button type="button" onClick={(e) => { e.stopPropagation(); onChat() }} onDoubleClick={(e) => e.stopPropagation()}
