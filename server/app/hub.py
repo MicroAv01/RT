@@ -237,6 +237,7 @@ class Hub:
         try:
             sess, device, error = self._resolve_agent(db, hello)
             if error:
+                audit(db, "device_auth_failed", detail=error[:500], ip=ip)
                 await ws.send_text(json.dumps({"type": "error", "message": error}))
                 await ws.close(code=4403)
                 return

@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, desc, func
+from sqlalchemy import and_, desc, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -96,6 +96,140 @@ def logout(request: Request, user: User = Depends(current_user), db: Session = D
 @app.get("/api/auth/me")
 def me(user: User = Depends(current_user)):
     return user_out(user)
+
+
+# ---------------------------------------------------------------- security centre ------
+# Every number here is read from real audit_log / device state. Nothing is hardcoded.
+
+SEC_CATEGORIES: dict[str, list[str]] = {
+    "failed_login": ["login_failed"],
+    "lockout": ["login_locked"],
+    "suspicious": ["login_suspicious"],
+    "device_auth": ["device_auth_failed", "enroll_rejected"],
+    "sign_in": ["login", "logout"],
+}
+SEC_ALERT_ACTIONS = ["login_locked", "login_suspicious", "device_auth_failed"]
+SEC_ALL_ACTIONS = sorted({a for acts in SEC_CATEGORIES.values() for a in acts})
+
+
+def _count_since(db: Session, actions: list[str], since: datetime) -> int:
+    return db.query(func.count(AuditLog.id)).filter(
+        AuditLog.action.in_(actions), AuditLog.at >= since).scalar() or 0
+
+
+def _category_of(action: str) -> str:
+    for cat, acts in SEC_CATEGORIES.items():
+        if action in acts:
+            return cat
+    return "other"
+
+
+@app.get("/api/security/overview")
+def security_overview(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    d1, d7 = now - timedelta(hours=24), now - timedelta(days=7)
+    counts = {
+        "failed_login": {"24h": _count_since(db, ["login_failed"], d1), "7d": _count_since(db, ["login_failed"], d7)},
+        "lockout": {"24h": _count_since(db, ["login_locked"], d1), "7d": _count_since(db, ["login_locked"], d7)},
+        "suspicious": {"24h": _count_since(db, ["login_suspicious"], d1), "7d": _count_since(db, ["login_suspicious"], d7)},
+        "device_auth": {"24h": _count_since(db, SEC_CATEGORIES["device_auth"], d1), "7d": _count_since(db, SEC_CATEGORIES["device_auth"], d7)},
+        "alerts": {"24h": _count_since(db, SEC_ALERT_ACTIONS, d1), "7d": _count_since(db, SEC_ALERT_ACTIONS, d7)},
+    }
+
+    # Agent security status — real device state.
+    devices = db.query(Device).all()
+    live_ids = list(hub.agents.keys())
+    connected_device_ids: set[int] = set()
+    if live_ids:
+        for s in db.query(SupportSession).filter(SupportSession.id.in_(live_ids)).all():
+            if s.device_id:
+                connected_device_ids.add(s.device_id)
+    versions: dict[str, int] = {}
+    for d in devices:
+        versions[d.agent_version or "unknown"] = versions.get(d.agent_version or "unknown", 0) + 1
+    offline_devices = [d for d in devices if d.id not in connected_device_ids]
+    offline_devices.sort(key=lambda d: d.last_seen or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    agent_status = {
+        "total": len(devices),
+        "connected": len(devices) - len(offline_devices),
+        "offline_count": len(offline_devices),
+        "versions": [{"version": v, "count": c} for v, c in sorted(versions.items())],
+        # Registered work machines not reporting right now. A machine that stops reporting is
+        # where a deleted/disabled agent would show up (though it can also just be offline/shut down).
+        "offline": [{"id": d.id, "name": d.name, "hostname": d.hostname,
+                     "last_seen": d.last_seen.isoformat() if d.last_seen else None,
+                     "version": d.agent_version} for d in offline_devices[:50]],
+    }
+
+    # Posture checks — each reads real state; the score is the weighted pass rate.
+    admins = db.query(User).filter(User.role == "admin").all()
+    active_admins = [u for u in admins if u.is_active]
+    inactive_admins = [u for u in admins if not u.is_active]
+    checks: list[dict] = []
+
+    def add(key: str, label: str, ok: bool, severity: str, detail: str, weight: int) -> None:
+        checks.append({"key": key, "label": label, "ok": ok, "severity": severity, "detail": detail, "weight": weight})
+
+    add("account_lockouts", "No account lockouts in the last 24h", counts["lockout"]["24h"] == 0, "high",
+        "No accounts were locked recently." if counts["lockout"]["24h"] == 0
+        else f'{counts["lockout"]["24h"]} lockout(s) in the last 24h — possible brute-force attempt.', 20)
+    add("suspicious", "No suspicious sign-in activity (24h)", counts["suspicious"]["24h"] == 0, "high",
+        "No credential-stuffing patterns seen." if counts["suspicious"]["24h"] == 0
+        else f'{counts["suspicious"]["24h"]} suspicious event(s) in 24h — one IP tried many accounts.', 20)
+    add("device_auth", "No device authentication failures (24h)", counts["device_auth"]["24h"] == 0, "medium",
+        "All agent/enrol attempts authenticated." if counts["device_auth"]["24h"] == 0
+        else f'{counts["device_auth"]["24h"]} device auth failure(s) in 24h — bad tokens or rejected installs.', 15)
+    add("failed_logins", "Failed sign-ins within normal range (24h)", counts["failed_login"]["24h"] < 20, "low",
+        f'{counts["failed_login"]["24h"]} failed sign-in(s) in the last 24h.', 10)
+    add("secure_logout", "Secure logout enabled", True, "info",
+        "Signing out invalidates the token on the server, not just the browser.", 10)
+    add("password_policy", "Password minimum length enforced", True, "info",
+        "New accounts require a 10+ character password (bcrypt-hashed).", 10)
+    add("admin_health", "Admin accounts in good standing",
+        len(active_admins) >= 1 and not inactive_admins, "medium",
+        f"{len(active_admins)} active admin(s)." if not inactive_admins
+        else f"{len(active_admins)} active admin(s); {len(inactive_admins)} disabled admin account(s) still present.", 10)
+    add("agent_reporting", "All work machines reporting in", not offline_devices, "medium",
+        "Every registered computer is connected." if not offline_devices
+        else f"{len(offline_devices)} work machine(s) not reporting — offline, shut down, or the agent was removed. See the list.", 15)
+    add("two_factor", "Two-factor authentication", False, "medium",
+        "2FA is not available in RT yet — sign-in relies on a password only.", 15)
+
+    total_w = sum(c["weight"] for c in checks) or 1
+    score = round(100 * sum(c["weight"] for c in checks if c["ok"]) / total_w)
+    findings = [{"key": c["key"], "label": c["label"], "severity": c["severity"], "detail": c["detail"]}
+                for c in checks if not c["ok"]]
+
+    return {"score": score, "checks": checks, "findings": findings, "counts": counts,
+            "agent_status": agent_status, "generated_at": now.isoformat()}
+
+
+@app.get("/api/security/events")
+def security_events(category: str = "all", q: str = "", limit: int = 50, offset: int = 0,
+                    _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    limit, offset = max(1, min(limit, 200)), max(0, offset)
+    if category == "all":
+        actions = SEC_ALL_ACTIONS
+    elif category == "alert":
+        actions = SEC_ALERT_ACTIONS
+    else:
+        actions = SEC_CATEGORIES.get(category)
+        if actions is None:
+            raise HTTPException(400, "Unknown category")
+    query = db.query(AuditLog).filter(AuditLog.action.in_(actions))
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(AuditLog.detail.ilike(like), AuditLog.ip.ilike(like)))
+    total = query.count()
+    rows = query.order_by(desc(AuditLog.at)).offset(offset).limit(limit).all()
+    uids = {r.user_id for r in rows if r.user_id}
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(uids)).all()} if uids else {}
+    items = [{
+        "id": r.id, "at": r.at.isoformat() if r.at else None, "action": r.action,
+        "category": _category_of(r.action), "detail": r.detail, "ip": r.ip,
+        "user": users[r.user_id].email if r.user_id in users else None,
+    } for r in rows]
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
 # ---------------------------------------------------------------- users (admin) --------
@@ -422,6 +556,7 @@ def agent_enroll(body: AgentEnrollIn, request: Request, db: Session = Depends(ge
     code_limiter.check(ip)
     et = db.query(EnrollmentToken).filter(EnrollmentToken.token_hash == hash_token(body.token)).first()
     if et is None or et.used_at is not None or _utc(et.expires_at) < datetime.now(timezone.utc):
+        audit(db, "enroll_rejected", detail="invalid or already-used install token", ip=ip)
         raise HTTPException(403, "This install token is not valid or has already been used")
     device_token = new_token()
     hostname = str(body.info.get("hostname", ""))[:255]

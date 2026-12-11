@@ -5,6 +5,7 @@ import { ToastProvider } from '../components/ui'
 import { StoreProvider } from '../lib/store'
 import GroupWatch from './GroupWatch'
 import History from './History'
+import Security from './Security'
 import Support from './Support'
 import Team from './Team'
 
@@ -17,6 +18,7 @@ export default function Console() {
           <Routes>
             <Route index element={<Support setDialog={setDialog} />} />
             <Route path="watch" element={<GroupWatch />} />
+            <Route path="security" element={<div className="h-full overflow-auto"><Security /></div>} />
             <Route path="history" element={<div className="h-full overflow-auto"><History /></div>} />
             <Route path="team" element={<div className="h-full overflow-auto"><Team /></div>} />
             {/* Old addresses (/sessions, /computers) land on the Support page. */}

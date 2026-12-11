@@ -9,7 +9,7 @@ import { openSessionWindow } from '../lib/windows'
 import { AddComputerDialog, NewSessionDialog } from './Dialogs'
 import {
   IconArrowRight, IconBell, IconGrid, IconHistory, IconLaptop, IconLifebuoy, IconLogout, IconMoon, IconPlus, IconSearch, IconServer,
-  IconSun, IconUsers,
+  IconShield, IconSun, IconUsers,
 } from './Icons'
 import { ACTION_LABELS } from './SessionBits'
 import { Avatar, MenuItem, OsIcon } from './ui'
@@ -114,6 +114,7 @@ export default function AppShell({ children, dialog, setDialog }: { children: Re
                   <div className="border-t border-line pt-1">
                     <MenuItem onClick={() => { close(); nav('/history') }}><IconHistory />Session history</MenuItem>
                     {user?.role === 'admin' && <MenuItem onClick={() => { close(); nav('/team') }}><IconUsers />Team</MenuItem>}
+                    {user?.role === 'admin' && <MenuItem onClick={() => { close(); nav('/security') }}><IconShield />Security</MenuItem>}
                     <MenuItem onClick={() => { close(); setPalette(true) }} hint="Ctrl K"><IconSearch />Search and commands</MenuItem>
                   </div>
                   <div className="mt-1 space-y-2.5 border-t border-line px-2.5 py-2.5">
@@ -292,6 +293,7 @@ function CommandPalette({ onClose, setDialog, setTheme }: { onClose: () => void;
       { id: 'g-h', group: 'Go to', label: 'Session history', icon: <IconHistory className="size-4" />, run: go('/history') },
     )
     if (user?.role === 'admin') list.push({ id: 'g-t', group: 'Go to', label: 'Team', icon: <IconUsers className="size-4" />, run: go('/team') })
+    if (user?.role === 'admin') list.push({ id: 'g-sec', group: 'Go to', label: 'Security', icon: <IconShield className="size-4" />, run: go('/security') })
     return list
   }, [sessions, openWindows, nav, onClose, setDialog, setTheme, user?.role])
 
