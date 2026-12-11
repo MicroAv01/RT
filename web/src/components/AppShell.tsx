@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { api, getUser, setAuth } from '../lib/api'
+import { api, getUser, logout } from '../lib/api'
 import { useAutoOpen } from '../lib/autoOpen'
 import { ago } from '../lib/format'
 import { computerName, isLive, statusOf, useStore } from '../lib/store'
@@ -128,7 +128,7 @@ export default function AppShell({ children, dialog, setDialog }: { children: Re
                     </button>
                   </div>
                   <div className="border-t border-line pt-1">
-                    <MenuItem onClick={() => { close(); setAuth(null); nav('/login') }}><IconLogout />Sign out</MenuItem>
+                    <MenuItem onClick={() => { close(); void logout().finally(() => nav('/login')) }}><IconLogout />Sign out</MenuItem>
                   </div>
                 </>
               )}

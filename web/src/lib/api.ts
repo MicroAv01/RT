@@ -83,6 +83,17 @@ export function setAuth(token: string | null, user?: User) {
   }
 }
 
+/** Sign out: tell the server to invalidate this token, then clear it locally.
+ *  The local clear happens even if the server call fails (offline / already expired). */
+export async function logout(): Promise<void> {
+  try {
+    await api('/auth/logout', { method: 'POST' })
+  } catch {
+    /* ignore - we clear locally regardless */
+  }
+  setAuth(null)
+}
+
 // Backend address. Empty means the same domain as the console (nginx, or the Vite dev proxy).
 // Set VITE_API_URL (e.g. https://api.example.com) only if the console is served from a different domain.
 export const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) ?? '').replace(/\/+$/, '')

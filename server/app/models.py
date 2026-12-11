@@ -21,6 +21,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="technician")  # admin | technician
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Bumped on logout / password change to invalidate every token already issued to this user.
+    token_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

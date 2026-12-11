@@ -17,7 +17,7 @@ from .db import get_db, init_db
 from .hub import CHAT_MAX_CHARS, chat_out, hub
 from .models import AuditLog, ChatMessage, ChatRead, Device, EnrollmentToken, SupportSession, User
 from .security import (
-    RateLimiter, audit, client_ip, create_access_token, current_user, hash_password, hash_token,
+    LoginGuard, RateLimiter, audit, client_ip, create_access_token, current_user, hash_password, hash_token,
     new_session_code, new_token, require_admin, verify_password,
 )
 
@@ -33,6 +33,8 @@ app.add_middleware(
 
 login_limiter = RateLimiter(limit=10, window_seconds=60)
 code_limiter = RateLimiter(limit=30, window_seconds=60)
+# Locks an account or IP after repeated failed sign-ins, with escalating back-off.
+login_guard = LoginGuard()
 
 
 @app.on_event("startup")
@@ -65,13 +67,30 @@ def user_out(u: User) -> dict:
 @app.post("/api/auth/login")
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     ip = client_ip(request)
-    login_limiter.check(ip)
-    user = db.query(User).filter(User.email == body.email.lower().strip()).first()
+    email = body.email.lower().strip()
+    login_limiter.check(ip)       # coarse ceiling on request volume per IP
+    login_guard.check(email, ip)  # 429 if this account or IP is locked out
+    user = db.query(User).filter(User.email == email).first()
     if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
-        audit(db, "login_failed", detail=body.email[:255], ip=ip)
+        locked, suspicious = login_guard.record_failure(email, ip)
+        audit(db, "login_failed", detail=email[:255], ip=ip)
+        if locked:
+            audit(db, "login_locked", detail=email[:255], ip=ip)
+        if suspicious:
+            audit(db, "login_suspicious", detail=f"IP tried many accounts; latest {email[:200]}", ip=ip)
         raise HTTPException(401, "Email or password is incorrect")
+    login_guard.reset(email, ip)  # clear the counters on a good sign-in
     audit(db, "login", user_id=user.id, ip=ip)
     return {"token": create_access_token(user), "user": user_out(user)}
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # Invalidate every token already issued to this user, server-side, right now.
+    user.token_version += 1
+    db.commit()
+    audit(db, "logout", user_id=user.id, ip=client_ip(request))
+    return {"ok": True}
 
 
 @app.get("/api/auth/me")

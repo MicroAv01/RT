@@ -44,3 +44,7 @@ def _migrate() -> None:
     if "device_id" not in et_cols:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE enrollment_tokens ADD COLUMN device_id INTEGER"))
+    user_cols = {c["name"] for c in insp.get_columns("users")}
+    if "token_version" not in user_cols:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"))
