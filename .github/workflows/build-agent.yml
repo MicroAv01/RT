@@ -72,9 +72,14 @@ jobs:
             agent/dist/rt-agent-linux
           if-no-files-found: error
 
-  # Runs only when all three builds passed their tests.
+  # Publishes as soon as the Windows and Linux connectors are built. macOS is allowed to be
+  # missing: GitHub's hosted macOS runners are frequently unavailable ("the job was not acquired
+  # by Runner of type hosted"), and that must not block shipping the Windows/Linux connectors the
+  # fleet runs. When the macOS build does succeed, its zip is published too; otherwise the previous
+  # macOS release asset stays in place until a later run refreshes it.
   publish:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,6 +92,11 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Require the Windows and Linux connectors
+        run: |
+          test -f dist/rt-agent-windows.exe || { echo "::error::Windows connector was not built - not publishing."; exit 1; }
+          test -f dist/rt-agent-linux       || { echo "::error::Linux connector was not built - not publishing."; exit 1; }
+
       - name: Publish on the release connectors-<branch>
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,11 +104,17 @@ jobs:
         run: |
           tag="connectors-${GITHUB_REF_NAME//\//-}"
           notes="Connector builds for the branch $GITHUB_REF_NAME, from commit $GITHUB_SHA. deploy/fetch-connectors.sh downloads them onto the server."
+          files="dist/rt-agent-windows.exe dist/rt-agent-linux"
+          if [ -f dist/rt-agent-mac.zip ]; then
+            files="$files dist/rt-agent-mac.zip"
+          else
+            echo "::warning::macOS connector not built this run (runner unavailable); keeping the existing mac asset."
+          fi
           ls -l dist
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/rt-agent-windows.exe dist/rt-agent-mac.zip dist/rt-agent-linux --clobber
+            gh release upload "$tag" $files --clobber
             gh release edit "$tag" --notes "$notes"
           else
-            gh release create "$tag" dist/rt-agent-windows.exe dist/rt-agent-mac.zip dist/rt-agent-linux \
+            gh release create "$tag" $files \
               --target "$GITHUB_SHA" --title "Connectors ($GITHUB_REF_NAME)" --notes "$notes" --prerelease
           fi
