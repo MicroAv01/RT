@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -213,69 +214,151 @@ def install_presence_autostart() -> tuple[bool, str]:
     if not token:
         return False, ("This computer is not enrolled yet. Run the normal install/enroll first, "
                        "then re-run with --install-presence.")
-    # Stash the token+server where a SYSTEM process can read them (its LOCALAPPDATA is not the
-    # user's). Writing under ProgramData needs admin, which registering a SYSTEM task needs anyway.
+    cmd = _launch_command_presence()
+
+    if sys.platform == "win32":
+        # Stash the token+server where a SYSTEM process can read them (its LOCALAPPDATA is not the
+        # user's). Writing under ProgramData is allowed for a normal user; the task needs admin.
+        try:
+            mp = machine_config_path()
+            mp.parent.mkdir(parents=True, exist_ok=True)
+            mp.write_text(json.dumps({"device_token": token, "server": server}, indent=2))
+        except OSError as e:
+            return False, (f"Could not write {machine_config_path()} ({e}). Re-run this in an "
+                           "Administrator PowerShell.")
+        exe = cmd[0]
+        arg = subprocess.list2cmdline(cmd[1:]) or "--presence"
+        ps = (
+            "$ErrorActionPreference='Stop'\n"
+            "$exe=@'\n" + exe + "\n'@\n"
+            "$a=New-ScheduledTaskAction -Execute $exe -Argument '" + arg + "'\n"
+            "$t=New-ScheduledTaskTrigger -AtStartup\n"
+            "$p=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n"
+            "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+            "-StartWhenAvailable -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) "
+            "-ExecutionTimeLimit ([TimeSpan]::Zero)\n"
+            "Register-ScheduledTask -TaskName 'RT Presence' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null\n"
+            "Start-ScheduledTask -TaskName 'RT Presence'\n"
+            "if(-not (Get-ScheduledTask -TaskName 'RT Presence' -ErrorAction SilentlyContinue)){exit 1}\n"
+        )
+        import tempfile
+        fd, ps_path = tempfile.mkstemp(suffix=".ps1")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(ps)
+            run_file = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-File", ps_path]
+            # 1) try as-is (works when already in an elevated shell)
+            first = subprocess.run(run_file, capture_output=True, text=True)
+            if _win_task_exists("RT Presence"):
+                return True, ("Presence installed: the 'RT Presence' task runs as SYSTEM at start-up, so "
+                              "this computer shows online even at the lock or sign-in screen. It is listed "
+                              "in Task Scheduler and removed with --uninstall-presence.")
+            # 2) retry with one administrator prompt (registering a SYSTEM task needs admin)
+            elevate = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                       "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                       "-ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',"
+                       "'-File','" + ps_path + "'"]
+            subprocess.run(elevate, capture_output=True, text=True)
+            if _win_task_exists("RT Presence"):
+                return True, ("Presence installed (with administrator approval): the 'RT Presence' task "
+                              "runs as SYSTEM at start-up, so this computer shows online even at the lock "
+                              "or sign-in screen.")
+            tail = (first.stderr or first.stdout or "").strip().splitlines()
+            detail = tail[-1].strip() if tail else ""
+            return False, ("PRESENCE NOT INSTALLED" + (f" ({detail})" if detail else "")
+                           + ". Re-run with --install-presence in an Administrator PowerShell.")
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(ps_path)
+
+    if sys.platform == "darwin":
+        return _install_presence_mac(cmd, token, server)
+
+    # Linux / other: no system-wide presence daemon is set up here. Write the machine config so a
+    # manually-run `--presence` (e.g. from your own systemd unit) can find its token.
     try:
         mp = machine_config_path()
         mp.parent.mkdir(parents=True, exist_ok=True)
         mp.write_text(json.dumps({"device_token": token, "server": server}, indent=2))
+        return True, (f"Presence config written to {mp}. System-level presence is set up on Windows and "
+                      "macOS; on this OS, run `--presence` from your own service manager.")
     except OSError as e:
-        return False, (f"Could not write {machine_config_path()} ({e}). Re-run this in an "
-                       "Administrator PowerShell.")
-    if sys.platform != "win32":
-        return True, f"Presence config written to {machine_config_path()} (SYSTEM task is Windows-only)."
+        return False, f"Could not write {machine_config_path()} ({e}). Run with sudo."
 
-    cmd = _launch_command_presence()
-    exe = cmd[0]
-    arg = subprocess.list2cmdline(cmd[1:]) or "--presence"
-    ps = (
-        "$ErrorActionPreference='Stop'\n"
-        "$exe=@'\n" + exe + "\n'@\n"
-        "$a=New-ScheduledTaskAction -Execute $exe -Argument '" + arg + "'\n"
-        "$t=New-ScheduledTaskTrigger -AtStartup\n"
-        "$p=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n"
-        "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
-        "-StartWhenAvailable -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) "
-        "-ExecutionTimeLimit ([TimeSpan]::Zero)\n"
-        "Register-ScheduledTask -TaskName 'RT Presence' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null\n"
-        "Start-ScheduledTask -TaskName 'RT Presence'\n"
-        "if(-not (Get-ScheduledTask -TaskName 'RT Presence' -ErrorAction SilentlyContinue)){exit 1}\n"
-    )
+
+def _presence_mac_shell(script: str) -> subprocess.CompletedProcess:
+    """Run a shell script as root via one macOS admin prompt (the osascript equivalent of UAC)."""
+    osa_sh = script.replace("\\", "\\\\").replace('"', '\\"')
+    return subprocess.run(["osascript", "-e",
+                           f'do shell script "{osa_sh}" with administrator privileges'],
+                          capture_output=True, text=True)
+
+
+_MAC_PRESENCE_DAEMON = "/Library/LaunchDaemons/com.rt.presence.plist"
+_MAC_PRESENCE_CONFIG = "/Library/Application Support/RTAgent/config.json"
+
+
+def _install_presence_mac(cmd: list[str], token: str, server: str) -> tuple[bool, str]:
+    """Install a LaunchDaemon that holds the presence connection as root at boot, so a locked or
+    logged-out Mac still shows online. This is the macOS counterpart of the Windows SYSTEM task,
+    and is separate from the per-user LaunchAgent that does the screen sharing. Needs admin,
+    asked for once via the standard macOS password prompt."""
+    import shutil
     import tempfile
-    fd, ps_path = tempfile.mkstemp(suffix=".ps1")
+    args_xml = "".join(f"<string>{a}</string>" for a in cmd)
+    plist = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+             '<plist version="1.0"><dict>'
+             '<key>Label</key><string>com.rt.presence</string>'
+             f'<key>ProgramArguments</key><array>{args_xml}</array>'
+             '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>'
+             '<key>ProcessType</key><string>Background</string>'
+             '</dict></plist>\n')
+    tmpd = tempfile.mkdtemp(prefix="rt-presence-")
+    plist_tmp = os.path.join(tmpd, "com.rt.presence.plist")
+    cfg_tmp = os.path.join(tmpd, "config.json")
+    Path(plist_tmp).write_text(plist)
+    Path(cfg_tmp).write_text(json.dumps({"device_token": token, "server": server}, indent=2))
+    cfg_dir = os.path.dirname(_MAC_PRESENCE_CONFIG)
+    sh = (
+        f"mkdir -p {shlex.quote(cfg_dir)}; "
+        f"cp {shlex.quote(cfg_tmp)} {shlex.quote(_MAC_PRESENCE_CONFIG)}; "
+        f"chmod 644 {shlex.quote(_MAC_PRESENCE_CONFIG)}; "
+        f"cp {shlex.quote(plist_tmp)} {shlex.quote(_MAC_PRESENCE_DAEMON)}; "
+        f"chown root:wheel {shlex.quote(_MAC_PRESENCE_DAEMON)}; chmod 644 {shlex.quote(_MAC_PRESENCE_DAEMON)}; "
+        f"launchctl bootout system {shlex.quote(_MAC_PRESENCE_DAEMON)} 2>/dev/null; "
+        f"launchctl bootstrap system {shlex.quote(_MAC_PRESENCE_DAEMON)} 2>/dev/null "
+        f"|| launchctl load -w {shlex.quote(_MAC_PRESENCE_DAEMON)}"
+    )
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(ps)
-        run_file = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                    "-File", ps_path]
-        # 1) try as-is (works when already in an elevated shell)
-        first = subprocess.run(run_file, capture_output=True, text=True)
-        if _win_task_exists("RT Presence"):
-            return True, ("Presence installed: the 'RT Presence' task runs as SYSTEM at start-up, so "
-                          "this computer shows online even at the lock or sign-in screen. It is listed "
-                          "in Task Scheduler and removed with --uninstall-presence.")
-        # 2) retry with one administrator prompt (registering a SYSTEM task needs admin)
-        elevate = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                   "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
-                   "-ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',"
-                   "'-File','" + ps_path + "'"]
-        subprocess.run(elevate, capture_output=True, text=True)
-        if _win_task_exists("RT Presence"):
-            return True, ("Presence installed (with administrator approval): the 'RT Presence' task "
-                          "runs as SYSTEM at start-up, so this computer shows online even at the lock "
-                          "or sign-in screen.")
-        tail = (first.stderr or first.stdout or "").strip().splitlines()
-        detail = tail[-1].strip() if tail else ""
-        return False, ("PRESENCE NOT INSTALLED" + (f" ({detail})" if detail else "")
-                       + ". Re-run with --install-presence in an Administrator PowerShell.")
+        r = _presence_mac_shell(sh)
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(ps_path)
+        shutil.rmtree(tmpd, ignore_errors=True)
+    if r.returncode == 0 and os.path.exists(_MAC_PRESENCE_DAEMON):
+        return True, ("Presence installed: the 'com.rt.presence' LaunchDaemon runs as root at boot, so "
+                      "this Mac shows online even at the login or lock screen. Removed with --uninstall-presence.")
+    if "User canceled" in (r.stderr or ""):
+        return False, "PRESENCE NOT INSTALLED (the administrator prompt was cancelled). Re-run --install-presence."
+    detail = (r.stderr or r.stdout or "").strip().splitlines()
+    msg = detail[-1].strip() if detail else ""
+    return False, ("PRESENCE NOT INSTALLED" + (f" ({msg})" if msg else "")
+                   + ". Re-run --install-presence and approve the administrator prompt.")
 
 
 def remove_presence_autostart() -> None:
     if sys.platform == "win32":
         subprocess.run(["schtasks", "/Delete", "/F", "/TN", "RT Presence"], capture_output=True)
+        with contextlib.suppress(OSError):
+            machine_config_path().unlink()
+        return
+    if sys.platform == "darwin":
+        sh = (f"launchctl bootout system {shlex.quote(_MAC_PRESENCE_DAEMON)} 2>/dev/null; "
+              f"launchctl unload -w {shlex.quote(_MAC_PRESENCE_DAEMON)} 2>/dev/null; "
+              f"rm -f {shlex.quote(_MAC_PRESENCE_DAEMON)} {shlex.quote(_MAC_PRESENCE_CONFIG)}")
+        _presence_mac_shell(sh)
+        return
     with contextlib.suppress(OSError):
         machine_config_path().unlink()
 
