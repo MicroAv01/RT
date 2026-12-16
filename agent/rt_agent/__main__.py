@@ -91,10 +91,35 @@ def _launch_command() -> list[str]:
     return [sys.executable, "-m", "rt_agent", "--run"]
 
 
-def _win_task_exists() -> bool:
-    """True if the 'RT Agent' scheduled task is actually registered on this machine."""
-    r = subprocess.run(["schtasks", "/Query", "/TN", "RT Agent"], capture_output=True, text=True)
+def _win_task_exists(name: str = "RT Agent") -> bool:
+    """True if the named scheduled task is actually registered on this machine."""
+    r = subprocess.run(["schtasks", "/Query", "/TN", name], capture_output=True, text=True)
     return r.returncode == 0
+
+
+def machine_config_path() -> Path:
+    """Machine-wide config a SYSTEM process can read. The per-user config (LOCALAPPDATA) is
+    not visible to SYSTEM, so the presence task reads its device token from here instead."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
+    elif sys.platform == "darwin":
+        base = Path("/Library/Application Support")
+    else:
+        base = Path("/etc")
+    return base / "RTAgent" / "config.json"
+
+
+def load_machine_config() -> dict:
+    try:
+        return json.loads(machine_config_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _launch_command_presence() -> list[str]:
+    if getattr(sys, "frozen", False):  # PyInstaller build
+        return [sys.executable, "--presence"]
+    return [sys.executable, "-m", "rt_agent", "--presence"]
 
 
 def install_autostart() -> tuple[bool, str]:
@@ -177,6 +202,84 @@ def remove_autostart() -> None:
         (Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / "rt-agent.desktop").unlink(missing_ok=True)
 
 
+def install_presence_autostart() -> tuple[bool, str]:
+    """Register a SYSTEM start-up task ('RT Presence') that holds a presence-only connection
+    before anyone logs in, so a locked or signed-out machine still shows online. This is
+    entirely separate from the per-user 'RT Agent' task that does the screen sharing:
+    installing or removing presence never touches 'RT Agent' or how it connects/reconnects."""
+    cfg = load_config()
+    token = cfg.get("device_token")
+    server = cfg.get("server") or embedded_server() or DEFAULT_SERVER
+    if not token:
+        return False, ("This computer is not enrolled yet. Run the normal install/enroll first, "
+                       "then re-run with --install-presence.")
+    # Stash the token+server where a SYSTEM process can read them (its LOCALAPPDATA is not the
+    # user's). Writing under ProgramData needs admin, which registering a SYSTEM task needs anyway.
+    try:
+        mp = machine_config_path()
+        mp.parent.mkdir(parents=True, exist_ok=True)
+        mp.write_text(json.dumps({"device_token": token, "server": server}, indent=2))
+    except OSError as e:
+        return False, (f"Could not write {machine_config_path()} ({e}). Re-run this in an "
+                       "Administrator PowerShell.")
+    if sys.platform != "win32":
+        return True, f"Presence config written to {machine_config_path()} (SYSTEM task is Windows-only)."
+
+    cmd = _launch_command_presence()
+    exe = cmd[0]
+    arg = subprocess.list2cmdline(cmd[1:]) or "--presence"
+    ps = (
+        "$ErrorActionPreference='Stop'\n"
+        "$exe=@'\n" + exe + "\n'@\n"
+        "$a=New-ScheduledTaskAction -Execute $exe -Argument '" + arg + "'\n"
+        "$t=New-ScheduledTaskTrigger -AtStartup\n"
+        "$p=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n"
+        "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+        "-StartWhenAvailable -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1) "
+        "-ExecutionTimeLimit ([TimeSpan]::Zero)\n"
+        "Register-ScheduledTask -TaskName 'RT Presence' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null\n"
+        "Start-ScheduledTask -TaskName 'RT Presence'\n"
+        "if(-not (Get-ScheduledTask -TaskName 'RT Presence' -ErrorAction SilentlyContinue)){exit 1}\n"
+    )
+    import tempfile
+    fd, ps_path = tempfile.mkstemp(suffix=".ps1")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(ps)
+        run_file = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", ps_path]
+        # 1) try as-is (works when already in an elevated shell)
+        first = subprocess.run(run_file, capture_output=True, text=True)
+        if _win_task_exists("RT Presence"):
+            return True, ("Presence installed: the 'RT Presence' task runs as SYSTEM at start-up, so "
+                          "this computer shows online even at the lock or sign-in screen. It is listed "
+                          "in Task Scheduler and removed with --uninstall-presence.")
+        # 2) retry with one administrator prompt (registering a SYSTEM task needs admin)
+        elevate = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                   "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                   "-ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',"
+                   "'-File','" + ps_path + "'"]
+        subprocess.run(elevate, capture_output=True, text=True)
+        if _win_task_exists("RT Presence"):
+            return True, ("Presence installed (with administrator approval): the 'RT Presence' task "
+                          "runs as SYSTEM at start-up, so this computer shows online even at the lock "
+                          "or sign-in screen.")
+        tail = (first.stderr or first.stdout or "").strip().splitlines()
+        detail = tail[-1].strip() if tail else ""
+        return False, ("PRESENCE NOT INSTALLED" + (f" ({detail})" if detail else "")
+                       + ". Re-run with --install-presence in an Administrator PowerShell.")
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(ps_path)
+
+
+def remove_presence_autostart() -> None:
+    if sys.platform == "win32":
+        subprocess.run(["schtasks", "/Delete", "/F", "/TN", "RT Presence"], capture_output=True)
+    with contextlib.suppress(OSError):
+        machine_config_path().unlink()
+
+
 def enroll(server: str, token: str) -> dict:
     body = json.dumps({"token": token, "info": tools.system_info(VERSION), "version": VERSION}).encode()
     req = urlrequest.Request(server.rstrip("/") + "/api/connector/enroll", data=body,
@@ -200,6 +303,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--enroll", metavar="TOKEN", help="Register this computer for unattended access")
     p.add_argument("--install", action="store_true", help="With --enroll: start the agent at every login")
     p.add_argument("--run", action="store_true", help="Run as the unattended agent (used by autostart)")
+    p.add_argument("--presence", action="store_true",
+                   help="Hold a presence-only connection (used by the SYSTEM 'RT Presence' task)")
+    p.add_argument("--install-presence", action="store_true",
+                   help="Register the SYSTEM start-up task so this computer shows online even when locked")
+    p.add_argument("--uninstall-presence", action="store_true", help="Remove the 'RT Presence' task")
     p.add_argument("--uninstall", action="store_true", help="Remove unattended access from this computer")
     p.add_argument("--console", action="store_true", help="Use the text interface instead of windows")
     p.add_argument("--demo", action="store_true", help="Share a synthetic test screen (for development)")
@@ -209,6 +317,29 @@ def main(argv: list[str] | None = None) -> int:
     platform_setup.setup_logging(config_path().parent, args.verbose)
     cfg = load_config()
     server = args.server or embedded_server() or cfg.get("server") or DEFAULT_SERVER
+
+    if args.uninstall_presence:
+        remove_presence_autostart()
+        print("Presence task removed from this computer.")
+        return 0
+
+    if args.install_presence:
+        ok, msg = install_presence_autostart()
+        print(msg if ok else "\n" + "=" * 64 + "\n!!  " + msg + "\n" + "=" * 64 + "\n")
+        return 0 if ok else 1
+
+    if args.presence:
+        # Runtime of the SYSTEM presence task: no UI, no capture, no input. Reads its token from
+        # the machine-wide config (SYSTEM cannot see the user's LOCALAPPDATA), falling back to the
+        # per-user config for a developer running it by hand.
+        mcfg = load_machine_config()
+        token = mcfg.get("device_token") or cfg.get("device_token")
+        psrv = args.server or embedded_server() or mcfg.get("server") or cfg.get("server") or DEFAULT_SERVER
+        if not token or not psrv:
+            logging.error("presence: not set up (missing device token or server). Run --install-presence first.")
+            return 1
+        from .presence import run_presence
+        return run_presence(psrv, token)
 
     if args.uninstall:
         forget_device()

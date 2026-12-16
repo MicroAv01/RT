@@ -100,10 +100,22 @@ class AgentConn:
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
+@dataclass(eq=False)
+class PresenceConn:
+    """A login-independent 'this computer is reachable' connection. Held by a SYSTEM task
+    so a locked, signed-out or just-booted machine still shows online even when the normal
+    per-user agent is not running. It never captures the screen or takes input and is kept
+    entirely separate from the agent/session machinery, so the live-support path is unchanged."""
+    ws: WebSocket
+    device_id: int
+    connected_at: datetime = field(default_factory=_now)
+
+
 class Hub:
     def __init__(self) -> None:
         self.agents: dict[int, AgentConn] = {}  # session_id -> agent
         self.operators: dict[int, dict[str, OperatorConn]] = {}  # session_id -> op_id -> operator
+        self.present: dict[int, PresenceConn] = {}  # device_id -> presence connection
 
     # ---- status used by the REST API -------------------------------------------------
     def activity(self) -> dict:
@@ -115,6 +127,11 @@ class Hub:
 
     def agent_connected(self, session_id: int) -> bool:
         return session_id in self.agents
+
+    def device_present(self, device_id: int | None) -> bool:
+        """True when the device holds a live presence connection (reachable even if the
+        per-user agent is not currently connected, e.g. at the lock or sign-in screen)."""
+        return device_id is not None and device_id in self.present
 
     def agent_reconnecting(self, session_id: int) -> bool:
         """True while a dropped connection is still inside its grace window."""
@@ -382,6 +399,71 @@ class Hub:
                 db.commit()
         finally:
             db.close()
+
+    async def handle_presence(self, ws: WebSocket, ip: str) -> None:
+        """Presence-only channel (see PresenceConn). Resolves the device by its token, holds
+        the socket open, and keeps last_seen fresh. It creates no session, no AgentConn and
+        no operator plumbing, so nothing here affects how the normal agent connects, reconnects
+        or streams. The console shows the device online while this connection is held."""
+        await ws.accept()
+        try:
+            hello = json.loads(await asyncio.wait_for(ws.receive_text(), timeout=15))
+        except Exception:
+            await ws.close(code=4400)
+            return
+        token = str(hello.get("device_token") or "")
+        if hello.get("type") != "hello" or not token:
+            await ws.close(code=4400)
+            return
+
+        db = SessionLocal()
+        try:
+            device = db.query(Device).filter(Device.token_hash == hash_token(token)).first()
+            if device is None:
+                with contextlib.suppress(Exception):
+                    await ws.send_text(json.dumps({"type": "error", "message": "This computer is no longer registered."}))
+                await ws.close(code=4403)
+                return
+            device_id = device.id
+            device.last_seen = _now()
+            if ip:
+                device.last_ip = ip
+            db.commit()
+        finally:
+            db.close()
+
+        conn = PresenceConn(ws=ws, device_id=device_id)
+        old = self.present.get(device_id)
+        if old is not None:  # a stale presence connection for the same machine: replace it
+            with contextlib.suppress(Exception):
+                await old.ws.close(code=4001)
+        self.present[device_id] = conn
+        with contextlib.suppress(Exception):
+            await ws.send_text(json.dumps({"type": "welcome", "org": ORG_NAME}))
+
+        try:
+            while True:
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
+                    break
+                # Any inbound frame is treated purely as a heartbeat; refresh last_seen.
+                self._mark_device_seen(device_id)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if self.present.get(device_id) is conn:
+                self._schedule_presence_offline(device_id, conn)
+
+    def _schedule_presence_offline(self, device_id: int, conn: PresenceConn) -> None:
+        """A presence connection dropped. Hold the online state for the same grace window the
+        agent uses, so a brief network blip or a sleep/wake does not flicker the device offline.
+        A reconnect inside the window replaces this object, so no flicker is shown."""
+        async def grace() -> None:
+            await asyncio.sleep(RECONNECT_GRACE_SECONDS)
+            if self.present.get(device_id) is conn:
+                del self.present[device_id]
+                self._mark_device_seen(device_id)
+        asyncio.create_task(grace())
 
     async def _on_agent_text(self, agent: AgentConn, text: str) -> None:
         try:

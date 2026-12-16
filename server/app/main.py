@@ -299,7 +299,7 @@ def session_out(s: SupportSession, chat: tuple[int, int] = (0, 0)) -> dict:
             "id": d.id, "name": d.name, "hostname": d.hostname, "os": d.os,
             "agent_version": d.agent_version, "last_seen": _iso(d.last_seen),
         },
-        "device_online": hub.agent_connected(s.id) if d else False,
+        "device_online": bool(d) and (hub.agent_connected(s.id) or hub.device_present(d.id)),
         "chat_unread": chat[0],
         "chat_last_id": chat[1],
     }
@@ -726,6 +726,11 @@ async def ws_agent(ws: WebSocket):
 @app.websocket("/api/ws/operator/{session_id}")
 async def ws_operator(ws: WebSocket, session_id: int):
     await hub.handle_operator(ws, session_id, _ws_ip(ws))
+
+
+@app.websocket("/api/ws/presence")
+async def ws_presence(ws: WebSocket):
+    await hub.handle_presence(ws, _ws_ip(ws))
 
 
 # ---------------------------------------------------------------- web console ----------
