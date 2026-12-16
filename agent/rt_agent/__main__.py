@@ -353,21 +353,24 @@ def main(argv: list[str] | None = None) -> int:
         cfg.update(server=server, device_token=res["device_token"])
         save_config(cfg)
         print(f"This computer is registered (device {res['device_id']}).")
+        def _report(ok: bool, msg: str) -> None:
+            print(msg if ok else "\n" + "=" * 64 + "\n!!  " + msg + "\n" + "=" * 64 + "\n")
+
         if args.install and args.run:
             # Set up auto-start in the background so it never blocks the connection. On a
             # locked-down machine the task needs admin and install_autostart() waits on a UAC
             # prompt; doing that before connecting left the agent stuck and the computer never
-            # appeared for the team. Connect first; register the task alongside it.
+            # appeared for the team. Connect first; register the tasks alongside it.
             def _bg_install() -> None:
-                ok, msg = install_autostart()
-                print(msg if ok else "\n" + "=" * 64 + "\n!!  " + msg + "\n" + "=" * 64 + "\n")
+                _report(*install_autostart())
+                # Also register the SYSTEM presence task, so a reinstall from the console turns on
+                # lock-screen presence with no extra command. It needs admin (one UAC prompt); if
+                # declined or it fails, the normal agent above is unaffected.
+                _report(*install_presence_autostart())
             threading.Thread(target=_bg_install, name="rt-autostart", daemon=True).start()
         elif args.install:
-            ok, msg = install_autostart()
-            if ok:
-                print(msg)
-            else:
-                print("\n" + "=" * 64 + "\n!!  " + msg + "\n" + "=" * 64 + "\n")
+            _report(*install_autostart())
+            _report(*install_presence_autostart())
         print("A red banner will appear on screen whenever a technician connects.")
         if not args.run:
             return 0
