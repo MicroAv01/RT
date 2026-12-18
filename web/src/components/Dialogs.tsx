@@ -133,11 +133,14 @@ export function AddComputerDialog({ onClose, initialLabel }: { onClose: () => vo
     // the computer, or into that computer's session Terminal here.
     const cmd = os === 'windows'
       ? [
+          '[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12',
           '$d="$env:LOCALAPPDATA\\Programs\\RTAgent"; New-Item -Force -ItemType Directory $d | Out-Null',
           '$e="$d\\rt-agent-windows.exe"',
           'Stop-Process -Name rt-agent-windows -Force -ErrorAction SilentlyContinue; Remove-Item $e -Force -ErrorAction SilentlyContinue',
-          `curl.exe -fL --retry 3 -o $e "${dl('rt-agent-windows.exe')}"`,
-          `if ($LASTEXITCODE -eq 0 -and (Test-Path $e) -and (Get-Item $e).Length -gt 1mb) { Start-Process $e -ArgumentList '--server','${server}','--enroll','${token}','--install','--run' } else { Write-Host 'Download failed - close any RT error windows, then run the command again.' -ForegroundColor Red }`,
+          `$u="${dl('rt-agent-windows.exe')}"`,
+          'curl.exe -fL --retry 3 --ssl-no-revoke -o $e $u',
+          'if (-not ((Test-Path $e) -and (Get-Item $e).Length -gt 1mb)) { try { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $e } catch {} }',
+          `if ((Test-Path $e) -and (Get-Item $e).Length -gt 1mb) { Start-Process $e -ArgumentList '--server','${server}','--enroll','${token}','--install','--run' } else { Write-Host 'Download failed - check this PC can open ${server} in a browser, then run the command again.' -ForegroundColor Red }`,
         ].join('; ')
       : os === 'linux'
       ? [
